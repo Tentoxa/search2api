@@ -16,6 +16,29 @@ const TOKEN_URL = "https://platform.parallel.ai/getServiceKeys/token";
 const API_URL = "https://api.parallel.ai/account/service/v1";
 const LOW_BALANCE_USD = 1;
 
+/** Parallel accepts API key names of 1-64 letters, numbers, spaces, hyphens and underscores. */
+export function parallelKeyName(raw: string): string {
+  const ascii = raw.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  const clean = ascii.replace(/[^A-Za-z0-9 _-]+/g, " ").replace(/\s+/g, " ").trim();
+  return (clean || "search2api").slice(0, 64).trim();
+}
+
+function errorDetail(parsed: any): string {
+  if (Array.isArray(parsed?.detail)) {
+    return parsed.detail
+      .map((item: any) => {
+        if (typeof item === "string") return item;
+        const where = Array.isArray(item?.loc) ? ` (${item.loc.join(".")})` : "";
+        return `${item?.msg ?? JSON.stringify(item)}${where}`;
+      })
+      .join("; ");
+  }
+  const value = parsed?.error_description ?? parsed?.error?.message ?? parsed?.error ?? parsed?.detail ?? parsed?.message;
+  if (typeof value === "string") return value;
+  if (value && typeof value === "object") return value.message ?? JSON.stringify(value);
+  return "";
+}
+
 export interface CredentialOptions {
   clientId: string;
   clientSecret: string;
@@ -46,10 +69,7 @@ export class ParallelAccount {
       if (!(error instanceof HttpError)) throw error;
       let detail = "";
       try {
-        const parsed = JSON.parse(error.body);
-        detail = String(
-          parsed.error_description ?? parsed.error?.message ?? parsed.error ?? parsed.detail ?? parsed.message ?? "",
-        );
+        detail = errorDetail(JSON.parse(error.body));
       } catch {
         // not JSON
       }
@@ -133,7 +153,7 @@ export class ParallelAccount {
     const app = apps.find((candidate) => candidate.app_name === name) ?? apps[0];
     if (!app) throw new Error("The organization has no app. Create one on platform.parallel.ai first.");
     const created = await this.api<{ raw_api_key: string }>(`/apps/${encodeURIComponent(app.app_id)}/keys`, {
-      api_key_name: name,
+      api_key_name: parallelKeyName(name),
     });
     return created.raw_api_key;
   }

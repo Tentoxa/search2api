@@ -15,6 +15,7 @@ let scope = "apps:read keys:create balance:read";
 let cents = 487;
 let reject = 0;
 let createdKeys = 0;
+let force422 = false;
 
 beforeEach(() => {
   calls.length = 0;
@@ -22,6 +23,7 @@ beforeEach(() => {
   cents = 487;
   reject = 0;
   createdKeys = 0;
+  force422 = false;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const auth = String((init?.headers as Record<string, string>)?.authorization ?? "");
@@ -36,7 +38,23 @@ beforeEach(() => {
     if (reject-- > 0) return Response.json({ detail: "expired" }, { status: 401 });
     if (url.endsWith("/balance")) return Response.json({ credit_balance_cents: cents, pending_debit_balance_cents: 0, will_invoice: false });
     if (url.endsWith("/apps")) return Response.json({ apps: [{ app_id: "app 1", app_name: "default" }] });
-    if (url.includes("/keys")) return Response.json({ raw_api_key: `new-key-${++createdKeys}` });
+    if (url.includes("/keys")) {
+      if (force422) {
+        return Response.json(
+          {
+            detail: [
+              {
+                type: "value_error",
+                loc: ["body", "api_key_name"],
+                msg: "Value error, API key name must be 64 characters or fewer and use only letters, numbers, spaces, hyphens, and underscores.",
+              },
+            ],
+          },
+          { status: 422 },
+        );
+      }
+      return Response.json({ raw_api_key: `new-key-${++createdKeys}` });
+    }
     return Response.json({}, { status: 404 });
   }) as typeof fetch;
 });
@@ -75,6 +93,22 @@ test("a key is created in the organization's app", async () => {
   assert.equal(await account.createKey("search2api"), "new-key-1");
   assert.equal(calls.at(-1)!.url, "https://api.parallel.ai/account/service/v1/apps/app%201/keys");
   assert.equal(calls.at(-1)!.body, '{"api_key_name":"search2api"}');
+});
+
+test("key names are cleaned to the allowed pattern before creating them", async () => {
+  const account = make();
+  await account.createKey("Work (EU) über");
+  const name = JSON.parse(String(calls.at(-1)!.body)).api_key_name;
+  assert.match(name, /^[A-Za-z0-9 _-]{1,64}$/);
+  assert.equal(name, "Work EU uber");
+});
+
+test("a validation error from Parallel is shown readably", async () => {
+  force422 = true;
+  await assert.rejects(
+    make().createKey("search2api"),
+    (err: Error) => /HTTP 422/.test(err.message) && /API key name must be/.test(err.message) && !/object Object/.test(err.message),
+  );
 });
 
 test("an expired access token is renewed once", async () => {
