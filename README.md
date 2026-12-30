@@ -111,6 +111,14 @@ pnpm start          # = node dist/index.js --http --port 6277
 
 配置、用量和历史保存在 `~/.config/search2api/`（可用 `SEARCH2API_HOME` 改位置）。旧版 `~/.config/web-research-hub/` 会被自动沿用。
 
+可选环境变量：
+
+| 变量 | 说明 |
+|---|---|
+| `SEARCH2API_CLIENT_TOKEN` | 只能搜索的 Token：可用 `/mcp` 和 `/api/v1/search` 等查询接口，不能访问管理台、设置和代理池 |
+| `SEARCH2API_MCP_TOOLS` | 只提供列出的 MCP 工具，逗号分隔，如 `search_web,fetch_url`；留空为全部 |
+| `PARALLEL_BASE_URL` | Parallel 区域端点，如 `https://eu.parallel.ai`；设置后 Parallel 必须填 Key（免 Key 入口只在美国） |
+
 想从已有的 `.env` 批量导入 Key：设置 `SEARCH2API_SEED_ENV=/path/to/keys.env`，启动时只补空缺、不覆盖管理台里的修改。支持 `KEENABLE_API_KEY`、`TAVILY_API_KEY`、`JINA_API_KEY`、`SERPER_API_KEY`、`PARALLEL_API_KEY`、`FIRECRAWL_API_KEY`、`APIFY_API_KEY`、`SERPAPI_API_KEY`。
 
 ## 接入方式
@@ -297,6 +305,7 @@ search2api 基于 Robin Bially 的 [search-rotation](https://github.com/robin-bi
 - **Residential proxy pools (relay mode)**: paste `host:port:user:pass` lines from several vendors (Rainproxy, Nyxon, SerpProxies, Loopway, or any vendor via a username template). Minimal agent usage is a bare `POST /api/v1/proxy/lease` with no body (= US, sticky 30 min; pass `{"country":"de"}` for another country, `"any"` for no restriction), then use `proxyUrl`; the exit IP was already self-checked (country, bad-IP list, datacenter flag, optional target probe). Pools are tried strictly in the admin's priority order, falling through to the next only when one fails. On failure call `POST /api/v1/proxy/lease/:id/report {ok:false}` (blacklists the IP, ends the lease) and lease again. One relay port speaks HTTP and SOCKS5, counts bytes per lease, logs every connection, and tracks remaining traffic and cleanliness per pool / vendor / country. MCP tools `get_proxy` / `report_proxy`. See [docs/proxy.md](docs/proxy.md).
 - A simple **monitor** page: request volume, success rate, latency (P50/P95), per-route and per-engine health, recent failures.
 - Binds to `127.0.0.1` by default; any non-loopback bind requires a bearer token (`--token` / `SEARCH2API_TOKEN`).
+- Optional: `SEARCH2API_CLIENT_TOKEN` is a second token that can only search (no dashboard, settings or proxies), `SEARCH2API_MCP_TOOLS` limits the offered MCP tools (`search_web,fetch_url`), and `PARALLEL_BASE_URL` selects a Parallel region such as `https://eu.parallel.ai` (needs a key).
 
 ```sh
 git clone https://github.com/sasharun/search2api.git && cd search2api
