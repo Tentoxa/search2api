@@ -122,18 +122,29 @@ async function directSearch(input: SearchInput, ctx: EngineContext): Promise<Sea
             endPublishedDate: input.endDate ? `${input.endDate}T23:59:59.999Z` : undefined,
             numResults: cap(input.numResults),
             type: "auto",
-            contents: { text: { maxCharacters: 400 } },
+            contents: { highlights: true },
           }),
         },
         { signal: ctx.signal, timeoutMs: 12_000, proxyUrl: slot.proxyUrl },
       ),
   );
-  const items = (Array.isArray(j?.results) ? j.results : []).map((r: any) => ({
-    title: r?.title || r?.url || "(无标题)",
-    url: String(r?.url ?? ""),
-    snippet: typeof r?.text === "string" ? r.text.slice(0, 500) : undefined,
-    published: typeof r?.publishedDate === "string" ? r.publishedDate : undefined,
-  }));
+  const items = (Array.isArray(j?.results) ? j.results : []).map((r: any) => {
+    const highlights = Array.isArray(r?.highlights)
+      ? r.highlights.filter((part: unknown) => typeof part === "string" && part.trim()).join(" … ")
+      : "";
+    const snippet =
+      highlights.trim()
+        ? highlights.trim().slice(0, 2000)
+        : typeof r?.text === "string"
+          ? r.text.slice(0, 500)
+          : undefined;
+    return {
+      title: r?.title || r?.url || "(无标题)",
+      url: String(r?.url ?? ""),
+      snippet,
+      published: typeof r?.publishedDate === "string" ? r.publishedDate : undefined,
+    };
+  });
   return { items };
 }
 
@@ -148,9 +159,14 @@ async function directFetch(input: FetchInput, ctx: EngineContext): Promise<strin
         {
           method: "POST",
           headers: { "content-type": "application/json", "x-api-key": slot.key! },
-          body: JSON.stringify({ ids: [input.url], text: { maxCharacters: 50_000 } }),
+          body: JSON.stringify({
+            urls: [input.url],
+            text: { verbosity: "standard" },
+            maxAgeHours: 0,
+            livecrawlTimeout: 15_000,
+          }),
         },
-        { signal: ctx.signal, timeoutMs: 30_000, proxyUrl: slot.proxyUrl },
+        { signal: ctx.signal, timeoutMs: 45_000, proxyUrl: slot.proxyUrl },
       ),
   );
   const text = j?.results?.[0]?.text;

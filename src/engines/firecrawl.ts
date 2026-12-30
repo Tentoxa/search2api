@@ -56,9 +56,16 @@ async function fetchUrl(input: FetchInput, ctx: EngineContext): Promise<string> 
         {
           method: "POST",
           headers: { "content-type": "application/json", ...bearer(slot.key) },
-          body: JSON.stringify({ url: input.url, formats: ["markdown"], onlyMainContent: true }),
+          body: JSON.stringify({
+            url: input.url,
+            formats: ["markdown"],
+            onlyMainContent: true,
+            maxAge: 0,
+            timeout: 120_000,
+            location: { country: "DE", languages: ["de"] },
+          }),
         },
-        { signal: ctx.signal, timeoutMs: 35_000, proxyUrl: slot.proxyUrl },
+        { signal: ctx.signal, timeoutMs: 120_000, proxyUrl: slot.proxyUrl },
       ),
   );
   if (j && j.success === false) throw new TargetFetchError(`firecrawl: ${j.error ?? "抓取失败"}`);
