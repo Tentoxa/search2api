@@ -1,4 +1,4 @@
-import { accountRule, assignProxy, poolOnly, withKey } from "../egress.js";
+import { accountRule, assignProxy, ensureProxy, poolOnly, unassignProxy, withKey } from "../egress.js";
 import { Hono } from "hono";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -624,6 +624,9 @@ export function buildWebApp(deps: WebDeps) {
       const eng = byId.get(id);
       if (!eng || typeof key !== "string") return c.json({ error: "无效的引擎选项" }, 400);
       if (key === "proxyUrl" && typeof value === "string" && value.trim()) {
+        if (poolOnly()) {
+          return c.json({ error: "In proxy pool mode every key gets its own proxy from the pool; a default outbound proxy cannot be set." }, 400);
+        }
         try {
           validateProxyUrl(value);
         } catch (err) {
@@ -708,6 +711,9 @@ export function buildWebApp(deps: WebDeps) {
 
     let proxyUrl: string | undefined;
     if (typeof body?.proxyUrl === "string" && body.proxyUrl.trim()) {
+      if (poolOnly()) {
+        return c.json({ error: "In proxy pool mode every key gets its own proxy from the pool automatically; a separate outbound proxy cannot be set." }, 400);
+      }
       try {
         proxyUrl = validateProxyUrl(body.proxyUrl);
       } catch (err) {
@@ -733,6 +739,7 @@ export function buildWebApp(deps: WebDeps) {
     const baseLabel = typeof body?.label === "string" ? body.label.trim() : "";
     let added = 0;
     let skipped = 0;
+    const addedIds: string[] = [];
     for (const rawKey of rawKeys) {
       if (existingSet.has(rawKey)) {
         skipped++;
@@ -749,12 +756,25 @@ export function buildWebApp(deps: WebDeps) {
         baseUrl,
       };
       eng.keys.push(entry);
+      addedIds.push(entry.id);
       added++;
     }
     if (added > 0 && !eng.enabled) eng.enabled = true;
     syncEngineKeys(eng);
+    if (poolOnly() && addedIds.length) {
+      // Every active key gets its own free proxy before the config is saved, so either all are in or none.
+      const assigned: string[] = [];
+      try {
+        for (const id of addedIds) {
+          assignProxy(engineId, id);
+          assigned.push(id);
+        }
+      } catch (err) {
+        for (const id of assigned) unassignProxy(engineId, id);
+        return c.json({ error: (err as Error).message }, 400);
+      }
+    }
     deps.saveConfig(next);
-    if (poolOnly() && added) assignProxy(engineId, eng.keys[eng.keys.length - 1].id);
     return c.json({ ok: true, added, skipped });
   });
 
@@ -769,17 +789,16 @@ export function buildWebApp(deps: WebDeps) {
     const entry = eng?.keys?.find((k) => k.id === keyId);
     if (!eng || !entry) return c.json({ error: "找不到对应 Key" }, 404);
 
+    const wasEnabled = entry.enabled;
     if (typeof body.label === "string") entry.label = body.label.trim() || undefined;
-    if (poolOnly() && typeof body.poolId === "string" && body.poolId) {
-      try {
-        assignProxy(engineId, keyId, body.poolId === "auto" ? undefined : body.poolId);
-      } catch (err) {
-        return c.json({ error: (err as Error).message }, 400);
-      }
-    }
     if (typeof body.enabled === "boolean") entry.enabled = body.enabled;
     if (Object.hasOwn(body, "proxyUrl")) {
-      if (!body.proxyUrl || !String(body.proxyUrl).trim()) {
+      if (poolOnly()) {
+        if (body.proxyUrl && String(body.proxyUrl).trim()) {
+          return c.json({ error: "In proxy pool mode every key gets its own proxy from the pool; choose that proxy with poolId instead." }, 400);
+        }
+        delete entry.proxyUrl;
+      } else if (!body.proxyUrl || !String(body.proxyUrl).trim()) {
         delete entry.proxyUrl;
       } else {
         try {
@@ -826,6 +845,23 @@ export function buildWebApp(deps: WebDeps) {
     }
 
     syncEngineKeys(eng);
+    if (poolOnly()) {
+      if (typeof body.poolId === "string" && body.poolId) {
+        try {
+          assignProxy(engineId, keyId, body.poolId === "auto" ? undefined : body.poolId);
+        } catch (err) {
+          return c.json({ error: (err as Error).message }, 400);
+        }
+      } else if (entry.enabled && !wasEnabled) {
+        try {
+          ensureProxy(engineId, keyId);
+        } catch (err) {
+          return c.json({ error: (err as Error).message }, 400);
+        }
+      } else if (!entry.enabled && wasEnabled) {
+        unassignProxy(engineId, keyId);
+      }
+    }
     deps.saveConfig(next);
     return c.json({ ok: true });
   });
@@ -844,6 +880,7 @@ export function buildWebApp(deps: WebDeps) {
     // resurrect the deleted key through its legacy apiKey branch when keys is empty.
     eng.apiKey = undefined;
     syncEngineKeys(eng);
+    unassignProxy(engineId, keyId);
     deps.saveConfig(next);
     return c.json({ ok: true });
   });

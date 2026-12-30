@@ -688,5 +688,6 @@
   "刷新状态与统计": "Refresh status and statistics",
   "退出登录": "Sign out",
   "退出": "Sign out",
-  "切换亮色/暗色主题": "Switch between light and dark"
+  "切换亮色/暗色主题": "Switch between light and dark",
+  "每个 Key 自动从代理池获得一个独立的固定出口 IP，无需设置。": "Each key automatically gets its own fixed exit IP from the proxy pool. Nothing to set here."
 }

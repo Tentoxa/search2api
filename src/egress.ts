@@ -9,9 +9,11 @@
  * TLS runs end to end to the provider with normal certificate checks, so a proxy sees the host name
  * but neither the API key nor the query. The host name is resolved by the proxy.
  *
- * The mode hides the address of one account per provider. It is not a way around the limits of a
- * provider: more than one active key per provider, or none, is refused, and a rate limit is never
- * answered by changing the proxy.
+ * Every active key gets its own proxy from the pool, automatically and persisted, so the provider
+ * always sees the same address for that key. Keys never share a proxy and a request always leaves
+ * through the proxy of the key that is actually sending it. A rate limit is never answered by
+ * changing the proxy; a proxy only changes when it stops working. Every provider needs at least one
+ * active key in this mode.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomInt } from "node:crypto";
@@ -54,7 +56,7 @@ export interface EgressStatus {
 
 interface EgressOptions {
   endpoints(): PoolEndpoint[];
-  /** The keys that exist; the proxies of removed keys become free again. */
+  /** The active keys ("<provider>:<key id>"); the proxies of inactive keys become free again. */
   keys(): string[];
   /** Where the assignments are kept, so that a restart does not change an address. */
   file: string;
@@ -93,8 +95,8 @@ export function assertDirectAllowed(what: string): void {
 
 /** Why a provider with this many active keys may not be used in pool mode, or null. */
 export function accountRule(activeKeys: number): string | null {
-  if (!poolOnly() || activeKeys === 1) return null;
-  return activeKeys === 0 ? "needs a key in proxy pool mode" : "proxy pool mode allows one active key per provider";
+  if (!poolOnly() || activeKeys > 0) return null;
+  return "needs a key in proxy pool mode";
 }
 
 export class PoolEgress {
@@ -103,6 +105,20 @@ export class PoolEgress {
 
   constructor(private readonly options: EgressOptions) {
     if (fs.existsSync(options.file)) this.assignments = JSON.parse(fs.readFileSync(options.file, "utf8")).assignments ?? {};
+    this.sync();
+  }
+
+  /** Drops bindings of keys that are no longer active, so their proxies are free again. */
+  sync(activeKeys: string[] = this.options.keys()): void {
+    const active = new Set(activeKeys);
+    let changed = false;
+    for (const key of Object.keys(this.assignments)) {
+      if (!active.has(key)) {
+        delete this.assignments[key];
+        changed = true;
+      }
+    }
+    if (changed) this.save();
   }
 
   private now(): number {
@@ -120,8 +136,6 @@ export class PoolEgress {
 
   /** Binds a key to a proxy: the given one, or a random ready one that no other key uses. */
   assign(key: string, reason: Assignment["reason"], proxyId?: string, avoid = new Set<string>()): PoolEndpoint {
-    const existing = new Set(this.options.keys());
-    for (const other of Object.keys(this.assignments)) if (!existing.has(other)) delete this.assignments[other];
     const taken = new Set(Object.entries(this.assignments).flatMap(([other, { proxyId: id }]) => (other === key ? [] : [id])));
     const endpoints = this.options.endpoints();
     let choice = endpoints.filter((endpoint) => (proxyId ? endpoint.id === proxyId : !avoid.has(endpoint.id) && !taken.has(endpoint.id)));
@@ -131,7 +145,7 @@ export class PoolEgress {
       if (ready.length) choice = ready;
       else choice.sort((a, b) => this.paused(a.id) - this.paused(b.id)).splice(1);
     }
-    if (!choice.length) throw new Error(proxyId ? "Proxy not found or turned off" : "No free proxy left in the pool");
+    if (!choice.length) throw new Error(proxyId ? "Proxy not found or turned off" : "No free proxy left in the pool (every key needs its own proxy)");
     const endpoint = choice[randomInt(choice.length)];
     const assignment: Assignment = { proxyId: endpoint.id, since: new Date(this.now()).toISOString(), reason };
     this.assignments[key] = assignment;
@@ -145,6 +159,18 @@ export class PoolEgress {
       })
       .catch(() => {});
     return endpoint;
+  }
+
+  /** Whether the key has a binding to a proxy that still exists and is turned on. */
+  has(key: string): boolean {
+    return Boolean(this.assigned(key));
+  }
+
+  /** Frees the proxy of a key, for example when the key is deleted or turned off. */
+  release(key: string): void {
+    if (!this.assignments[key]) return;
+    delete this.assignments[key];
+    this.save();
   }
 
   private assigned(key: string): PoolEndpoint | undefined {
@@ -257,10 +283,22 @@ export function egressStatus(): EgressStatus {
   return current && poolOnly() ? current.status() : { mode: "direct", total: 0, paused: [], assignments: {} };
 }
 
-/** Binds a key to the given proxy, or to another free one. */
+/** Binds a key to the given proxy, or to a free one that no other key uses. */
 export function assignProxy(engineId: string, keyId: string, proxyId?: string): void {
   if (!current) throw new Error("Proxy pool mode is off");
   current.assign(`${engineId}:${keyId}`, proxyId ? "manual" : "auto", proxyId);
+}
+
+/** Gives a key its own free proxy, unless it already has one. */
+export function ensureProxy(engineId: string, keyId: string): void {
+  if (!current) throw new Error("Proxy pool mode is off");
+  const key = `${engineId}:${keyId}`;
+  if (!current.has(key)) current.assign(key, "auto");
+}
+
+/** Frees the proxy of a key when the key is removed, so another key can use it. */
+export function unassignProxy(engineId: string, keyId: string): void {
+  current?.release(`${engineId}:${keyId}`);
 }
 
 export function poolRequest(url: string, init: RequestInit): Promise<EgressResponse> {

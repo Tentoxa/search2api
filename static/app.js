@@ -713,7 +713,7 @@ function renderKeys() {
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${cur.canCheckBalance && keys.length ? `<button class="btn btn-sm" data-act="engine-balance" data-engine="${esc(cur.id)}">↻ 查询全部余额</button>` : ""}
-          <button class="btn btn-sm" data-act="engine-proxy" data-engine="${esc(cur.id)}">🌐 默认代理${cur.extrasPreview?.proxyUrl ? " (已配)" : ""}</button>
+          ${state.config.settings.egress === "pool" ? "" : `<button class="btn btn-sm" data-act="engine-proxy" data-engine="${esc(cur.id)}">🌐 默认代理${cur.extrasPreview?.proxyUrl ? " (已配)" : ""}</button>`}
           <button class="btn btn-primary btn-sm" data-act="open-add-key" data-engine="${esc(cur.id)}">+ 添加 / 批量导入 Key</button>
         </div>
       </div>
@@ -1360,11 +1360,11 @@ function openAddKeyModal(engineId) {
         <label>备注标签（可选）</label>
         <input type="text" name="label" placeholder="如：主号 / 备用池">
       </div>
-      <div class="form-group">
+      ${state.config.settings.egress === "pool" ? `<div class="form-hint" style="margin-bottom:10px">每个 Key 自动从代理池获得一个独立的固定出口 IP，无需设置。</div>` : `<div class="form-group">
         <label>独立出口代理（可选，留空直连）</label>
         <input type="text" name="proxyUrl" placeholder="http://user:pass@host:port">
         <div class="form-hint">仅当该账号需要独立 IP 隔离时填写；留空默认直连。</div>
-      </div>
+      </div>`}
       <details class="advanced">
         <summary>高级选项（一般无需填写）</summary>
         <div class="form-group" style="margin-top:10px;margin-bottom:0">
@@ -2132,7 +2132,7 @@ document.addEventListener("submit", async (ev) => {
         body: {
           keys: String(fd.get("keys") || ""),
           label: String(fd.get("label") || ""),
-          proxyUrl: String(fd.get("proxyUrl") || ""),
+          ...(state.config.settings.egress === "pool" ? {} : { proxyUrl: String(fd.get("proxyUrl") || "") }),
           baseUrl: String(fd.get("baseUrl") || ""),
         },
       });

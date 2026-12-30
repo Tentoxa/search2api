@@ -7,7 +7,7 @@ import path from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { ConfigStore, configDir, syncEngineKeys, type PolyConfig } from "./config.js";
+import { ConfigStore, configDir, stripOutboundProxySettings, syncEngineKeys, type PolyConfig } from "./config.js";
 import { initSearloState } from "./engines/searlo-state.js";
 import {
   ADAPTERS,
@@ -163,7 +163,10 @@ async function main(): Promise<void> {
   if (seedFromEnvFile(cfg, process.env.SEARCH2API_SEED_ENV ?? process.env.WEB_RESEARCH_SEED_ENV)) {
     store.save(cfg);
   }
-  const getConfig = () => (cfg = store.load(defaults));
+  const getConfig = () => {
+    cfg = store.load(defaults);
+    return poolOnly() ? stripOutboundProxySettings(cfg) : cfg;
+  };
   initSearloState(path.join(configDir(), "searlo-state.json"));
   const usage = new UsageStore(configDir());
   const history = new HistoryStore(path.join(configDir(), "history.json"));
@@ -183,21 +186,30 @@ async function main(): Promise<void> {
 
   const month = () => usage.monthKey();
   const status = () => buildStatus(getConfig(), usage, ADAPTERS);
+  let poolEgress: PoolEgress | null = null;
   const saveConfig = (next: PolyConfig): void => {
+    if (poolOnly()) stripOutboundProxySettings(next);
     store.save(next);
     cfg = next;
     clearRemoteQuotaCache();
+    // Removed or disabled keys give their proxy back; newly enabled keys get one when they are added.
+    poolEgress?.sync();
   };
+  const activeEgressKeys = () =>
+    getConfig().engines.flatMap((engine) =>
+      (engine.keys ?? []).filter((key) => key.enabled && key.key.trim()).map((key) => `${engine.id}:${key.id}`),
+    );
 
   const proxy = new ProxyService({ getConfig, saveConfig: (next) => saveConfig(next), store: proxyStore });
   if (poolOnly()) {
-    setPoolEgress(new PoolEgress({
+    poolEgress = new PoolEgress({
       file: path.join(configDir(), "egress.json"),
       endpoints: () => proxy.egressEndpoints(),
-      keys: () => getConfig().engines.flatMap((engine) => (engine.keys ?? []).map((key) => `${engine.id}:${key.id}`)),
+      keys: activeEgressKeys,
       lookup: async ({ upstream }) => (await proxy.selfCheck(upstream, { allowHosting: true })).info ?? {},
       onTraffic: (id, traffic) => proxy.recordEgress(id, traffic),
-    }));
+    });
+    setPoolEgress(poolEgress);
     blockDirectRequests();
     console.error(`[search2api] Provider requests leave only through the proxy pool (${proxy.egressEndpoints().length} proxies)`);
   }

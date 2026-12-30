@@ -48,13 +48,17 @@ because its keyless server runs only in the US.
 With `SEARCH2API_EGRESS=pool` every request to a provider leaves through the pool under **Proxy pools** (HTTP or
 SOCKS5):
 
-- Each key is bound to its own proxy, so the provider always sees the same address. The binding is stored in
-  `/data/egress.json` and survives restarts. It can be changed in **API keys → Edit**.
+- Every active key gets its own proxy automatically, so no two keys share a proxy and each request leaves
+  through the proxy of the key that sends it. The provider always sees the same address for that key. The
+  binding is stored in `/data/egress.json` and survives restarts. It can be changed in **API keys → Edit**.
+- Multiple keys per provider are allowed. Each new or re-enabled key gets a free proxy from the pool; when a
+  key is turned off or deleted, its proxy is free for another key.
 - If a proxy fails twice in a row before a request is sent, the key gets another free proxy and keeps it.
 - There is no direct fallback. Without a working proxy the request fails, and code that would connect directly is
   blocked, including keyless access and Steel browser sessions.
 - TLS is checked end to end, so a proxy sees the provider's host name but not the key or the query.
-- Each provider may have exactly one active key, and a rate limit is never answered by changing the proxy.
+- Per-key or per-engine outbound proxy settings do not apply in this mode; every key gets its proxy from the
+  pool. A rate limit is never answered by changing the proxy.
 
 ## Update from upstream
 

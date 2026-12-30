@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { ProxyAgent, fetch as undiciFetch } from "undici";
-import { assertDirectAllowed, poolOnly, poolRequest } from "../egress.js";
+import { assertDirectAllowed, poolOnly, poolRequest, withKey } from "../egress.js";
 import type { EngineContext, KeyEntry } from "../types.js";
 import { VERSION } from "../version.js";
 
@@ -337,6 +337,7 @@ function keyCooldownMs(status: number, retryAfter?: string | null): number {
 }
 
 export interface ResolvedKeySlot {
+  id?: string;
   label: string;
   key?: string;
   proxyUrl?: string;
@@ -384,6 +385,7 @@ export async function runWithKeyEntries<T>(
     const st = keyRuntime.get(tag);
     return {
       slot: {
+        id: entry.id,
         label: entry.label || `Key #${idx + 1}`,
         key: entry.key,
         proxyUrl: entry.proxyUrl || ctx.extra?.proxyUrl,
@@ -455,7 +457,8 @@ export async function runWithKeyEntries<T>(
       if (w > 0) await new Promise((r) => setTimeout(r, w));
     }
     try {
-      const res = await fn(slot);
+      // The proxy belongs to the key that sends this request, not to the provider as a whole.
+      const res = slot.id ? await withKey(engineId, slot.id, () => fn(slot)) : await fn(slot);
       if (slot.tag) {
         const cur = keyRuntime.get(slot.tag);
         keyRuntime.set(slot.tag, {

@@ -5,7 +5,7 @@ import type { UsageStore } from './usage.js';
 import { quotaStatus, remainingPct, requestCost } from './quota.js';
 import { fetchRemoteQuotaCached, recordRemoteConsumption } from './status.js';
 import { HttpError, KeyPoolExhaustedError, parseRetryAfterMs, QuotaExhaustedError, splitKeys, TargetFetchError } from './engines/base.js';
-import { accountRule, withKey } from './egress.js';
+import { accountRule } from './egress.js';
 import { hasTimeFilter, normalizeSearchTime, describeSearchTime } from './search-time.js';
 import { abortable } from './abort.js';
 
@@ -359,7 +359,7 @@ export class SearchRouter {
         const at = Date.now();
         let value: ExecValue;
         try {
-          value = await abortable<ExecValue>(withKey(c.adapter.meta.id, c.ctx.keys?.find((k) => k.enabled)?.id ?? 'k_1', () => this.invoke(c, kind, input)), signal);
+          value = await abortable<ExecValue>(this.invoke(c, kind, input), signal);
           signal.throwIfAborted();
         } catch (err) {
           const elapsed = Date.now() - at;

@@ -107,6 +107,18 @@ function splitRawKeys(raw?: string): string[] {
     .filter(Boolean);
 }
 
+/** Pool mode binds every key to its own proxy from the pool; old per-key or per-engine outbound proxies cannot apply. */
+export function stripOutboundProxySettings(cfg: PolyConfig): PolyConfig {
+  for (const engine of cfg.engines) {
+    if (engine.extra?.proxyUrl) {
+      const { proxyUrl: _removed, ...rest } = engine.extra;
+      engine.extra = Object.keys(rest).length ? rest : undefined;
+    }
+    for (const key of engine.keys ?? []) if (key.proxyUrl) delete key.proxyUrl;
+  }
+  return cfg;
+}
+
 export function syncEngineKeys(engine: EngineConfig): EngineConfig {
   const seen = new Set<string>();
   const normalized: KeyEntry[] = [];

@@ -6,7 +6,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test, { after, afterEach, before, beforeEach } from "node:test";
-import { accountRule, blockDirectRequests, egressStatus, PoolEgress, poolOnly, setPoolEgress, withKey, type PoolEndpoint } from "../src/egress.js";
+import { accountRule, blockDirectRequests, egressStatus, ensureProxy, PoolEgress, poolOnly, setPoolEgress, unassignProxy, withKey, type PoolEndpoint } from "../src/egress.js";
 import { getProxyDispatcher, httpRaw, HttpError } from "../src/engines/base.js";
 import { loadPlaywright } from "../src/engines/steel-session.js";
 import { withHostedMcp } from "../src/engines/hosted-mcp.js";
@@ -173,29 +173,83 @@ test("everything that cannot use the pool is blocked", async () => {
   await assert.rejects(withHostedMcp("https://mcp.test/mcp", {}, 1000, async () => 1), /blocked/);
 });
 
-test("exactly one account per provider", async () => {
+test("any number of active keys is allowed, each gets its own proxy and is used only through it", async () => {
+  const keys = ["parallel:k1", "parallel:k2"];
   assert.equal(accountRule(1), null);
-  setPoolEgress(make());
-  const search = (keys: { id: string; key: string; enabled: boolean }[]) =>
+  assert.equal(accountRule(2), null);
+  const egress = make({ keys: () => keys });
+  setPoolEgress(egress);
+  const search = (entries: { id: string; key: string; enabled: boolean }[]) =>
     new SearchRouter({
-      getConfig: () => ({ engines: [{ id: "parallel", enabled: true, searchEnabled: true, fetchEnabled: true, keys }], fetchOrder: [], settings: { port: 1, routingMode: "priority" } }) as never,
+      getConfig: () => ({ engines: [{ id: "parallel", enabled: true, searchEnabled: true, fetchEnabled: true, keys: entries }], fetchOrder: [], settings: { port: 1, routingMode: "priority" } }) as never,
       usage: { monthKey: () => "2026-12", get: () => ({}), record() {}, recordSuccess() {}, recordError() {} } as never,
       adapters: ADAPTERS,
     }).search({ query: "x" });
-  const key = (id: string, enabled = true) => ({ id: `k${id}`, key: `key-${id}`, enabled });
-  for (const keys of [[], [key("1"), key("2")]]) await assert.rejects(search(keys));
+  const key = (id: string, enabled = true) => ({ id: `k${id}`, key: `key-${id}`, enabled, baseUrl: "https://provider.test" });
+  // No active key is refused; nothing reaches a proxy.
+  await assert.rejects(search([]));
   assert.equal(proxies.flatMap((proxy) => proxy.hosts).length, 0);
-  // One active key passes the rule and goes out through the pool (the test certificate stops it there).
-  await assert.rejects(search([key("1"), key("2", false)]));
-  assert.ok(proxies.flatMap((proxy) => proxy.hosts).length > 0);
+  // Two active keys are accepted. Each key is balanced across requests, and every request leaves
+  // through the proxy of the key that sends it, never through another key's proxy.
+  const entries = [key("1"), key("2")];
+  await search(entries);
+  await search(entries);
+  const assignments = egressStatus().assignments;
+  assert.ok(assignments["parallel:k1"] && assignments["parallel:k2"]);
+  assert.notEqual(assignments["parallel:k1"].proxyId, assignments["parallel:k2"].proxyId);
+  const byProxy = Object.fromEntries(requests.map((request) => [request.proxy, request.key]));
+  assert.deepEqual(byProxy, {
+    [assignments["parallel:k1"].proxyId]: "key-1",
+    [assignments["parallel:k2"].proxyId]: "key-2",
+  });
+  assert.deepEqual(requests.map((request) => request.proxy).sort(), [assignments["parallel:k1"].proxyId, assignments["parallel:k2"].proxyId].sort());
+});
+
+test("every active key gets a free proxy until the pool runs out, and released proxies are reused", () => {
+  const egress = new PoolEgress({
+    endpoints: () => live().slice(0, 2),
+    keys: () => ["parallel:k1", "parallel:k2", "parallel:k3"],
+    file: path.join(dir, "capacity.json"),
+    ca,
+  });
+  egress.assign("parallel:k1", "auto");
+  egress.assign("parallel:k2", "auto");
+  const first = egress.status().assignments["parallel:k1"].proxyId;
+  const second = egress.status().assignments["parallel:k2"].proxyId;
+  assert.notEqual(first, second);
+  assert.throws(() => egress.assign("parallel:k3", "auto"), /No free proxy left/);
+  egress.release("parallel:k2");
+  egress.assign("parallel:k3", "auto");
+  assert.equal(egress.status().assignments["parallel:k3"].proxyId, second);
+  assert.equal(Object.keys(egress.status().assignments).length, 2);
+  setPoolEgress(egress);
+  ensureProxy("parallel", "k1");
+  const before = egressStatus().assignments["parallel:k1"].proxyId;
+  ensureProxy("parallel", "k1");
+  assert.equal(egressStatus().assignments["parallel:k1"].proxyId, before);
+  unassignProxy("parallel", "k1");
+  assert.equal(egressStatus().assignments["parallel:k1"], undefined);
+});
+
+test("a restart keeps active bindings and frees proxies of keys that were turned off or removed", () => {
+  const file = path.join(dir, "sync.json");
+  const first = make({ file, keys: () => ["parallel:k1", "parallel:k2"] });
+  first.assign("parallel:k1", "auto");
+  first.assign("parallel:k2", "auto");
+  const kept = first.status().assignments["parallel:k1"].proxyId;
+  const second = make({ file, keys: () => ["parallel:k1"] });
+  assert.equal(second.status().assignments["parallel:k1"].proxyId, kept);
+  assert.equal(second.status().assignments["parallel:k2"], undefined);
 });
 
 test("the mode is explicit", () => {
   assert.equal(poolOnly(), true);
+  assert.equal(accountRule(0), "needs a key in proxy pool mode");
+  assert.equal(accountRule(5), null);
   process.env.SEARCH2API_EGRESS = "poool";
   assert.throws(poolOnly, /must be/);
   delete process.env.SEARCH2API_EGRESS;
   assert.equal(poolOnly(), false);
-  assert.equal(accountRule(5), null);
+  assert.equal(accountRule(0), null);
   assert.equal(egressStatus().mode, "direct");
 });
