@@ -153,7 +153,7 @@ function publicConfig(cfg: PolyConfig, adapters: EngineAdapter[]) {
     })),
     settings: {
       port: cfg.settings.port,
-      tokenSet: Boolean(cfg.settings.token),
+      tokenSet: Boolean(process.env.SEARCH2API_TOKEN || cfg.settings.token),
       routingMode: cfg.settings.routingMode ?? "priority",
       defaultNumResults: cfg.settings.defaultNumResults === undefined ? 5 : cfg.settings.defaultNumResults,
       strictFreeMode: cfg.settings.strictFreeMode ?? false,
@@ -213,7 +213,6 @@ export function buildWebApp(deps: WebDeps) {
   app.get("/app.js", serve("app.js", "text/javascript; charset=utf-8"));
   app.get("/i18n.js", serve("i18n.js", "text/javascript; charset=utf-8"));
   app.get("/style.css", serve("style.css", "text/css; charset=utf-8"));
-  app.get("/research-data.json", serve("research-data.json", "application/json; charset=utf-8"));
 
   for (const [id, svg] of Object.entries(SVG_LOGOS)) {
     app.get(`/engine-logos/${id}.png`, (c) =>

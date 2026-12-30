@@ -3,10 +3,10 @@
 #   Skill  -> ~/.agents/skills/search2api (Codex, OpenCode) + symlink ~/.claude/skills/search2api (Claude Code)
 #   MCP    -> registers the remote MCP endpoint in claude / codex / opencode when --mcp is given
 #
-#   curl -fsSL https://raw.githubusercontent.com/sasharun/search2api/main/install.sh | bash -s -- --url https://search.example.com --token XXX [--mcp | --mcp-only]
+#   curl -fsSL https://raw.githubusercontent.com/Tentoxa/search2api/main/install.sh | bash -s -- --url https://search.example.com --token XXX [--mcp | --mcp-only]
 set -euo pipefail
 
-REPO="${SEARCH2API_REPO:-sasharun/search2api}"
+REPO="${SEARCH2API_REPO:-Tentoxa/search2api}"
 REF="${SEARCH2API_REF:-main}"
 RAW="https://raw.githubusercontent.com/$REPO/$REF"
 URL="${SEARCH2API_URL:-}"

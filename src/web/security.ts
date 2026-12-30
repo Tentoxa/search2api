@@ -4,6 +4,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 export interface SecurityOptions {
     token: string;
+    /** Bearer token for searching only: MCP and the search API, no dashboard, settings or proxies. */
+    clientToken?: string;
     origin: string;
     additionalOrigins?: string[];
     dashboardEnabled?: boolean;
@@ -11,7 +13,8 @@ export interface SecurityOptions {
 const COOKIE = 'sr_session';
 const SESSION_MS = 12 * 60 * 60 * 1000; // without "remember me": browser-session cookie, 12h hard cap
 const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000; // "remember me": 30 days, renewed while in use
-const publicFiles = new Set(['/app.js', '/i18n.js', '/style.css', '/research-data.json']);
+const publicFiles = new Set(['/app.js', '/i18n.js', '/style.css']);
+const clientPaths = new Set(['/mcp', '/api/v1/search', '/api/v1/fetch', '/api/v1/serp', '/api/v1/maps', '/api/v1/ai', '/api/v1/email/verify', '/api/v1/browse']);
 function equal(a: string, b: string): boolean {
     const left = Buffer.from(a), right = Buffer.from(b);
     return left.length === right.length && timingSafeEqual(left, right);
@@ -63,7 +66,7 @@ export function mountSecurity(app: Hono, options: SecurityOptions) {
     app.use('*', bodyLimit({ maxSize: 64 * 1024, onError: c => c.json({ error: '请求过大（最大 64 KiB）' }, 413) }));
     app.use('*', async (c, next) => {
         const pathname = c.req.path;
-        if (options.dashboardEnabled === false && !['/mcp', '/healthz', '/api/v1/search', '/api/v1/fetch', '/api/v1/serp', '/api/v1/maps', '/api/v1/ai', '/api/v1/email/verify', '/api/v1/browse'].includes(pathname) && !pathname.startsWith('/api/v1/proxy/'))
+        if (options.dashboardEnabled === false && pathname !== '/healthz' && !clientPaths.has(pathname) && !pathname.startsWith('/api/v1/proxy/'))
             return c.notFound();
         if (pathname === '/login' || pathname === '/healthz' || pathname.startsWith('/engine-logos/') || publicFiles.has(pathname))
             return next();
@@ -77,7 +80,8 @@ export function mountSecurity(app: Hono, options: SecurityOptions) {
             // sliding renewal for "remember me": refresh once less than half of the 30 days is left
             if (sess?.remember && sess.exp - Date.now() < REMEMBER_MS / 2)
                 issue(c, true);
-            if (!equal(bearer, options.token) && !validSession) {
+            const clientOk = !!options.clientToken && clientPaths.has(pathname) && equal(bearer, options.clientToken);
+            if (!bearerOk && !clientOk && !validSession) {
                 if (pathname === '/')
                     return c.redirect('/login', 303);
                 return c.json({ error: '需要登录', login: '/login' }, 401);

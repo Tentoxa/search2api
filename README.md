@@ -1,3 +1,5 @@
+> This is a fork with an English dashboard, a Docker image and EU support for Parallel: [docs/self-hosting.md](docs/self-hosting.md).
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/wordmark-dark.svg">

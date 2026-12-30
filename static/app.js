@@ -16,13 +16,6 @@ const state = {
   balanceLoading: new Set(),
   historyOpen: new Set(),
   histFilter: { kind: "all", engine: "", q: "" },
-  research: {
-    data: null,
-    tab: "summary",      // "summary" | "recommended" | "excluded" | "unverified" | "sources"
-    q: "",
-    filter: "all",       // "all" | "no-card" | "monthly"
-    openRows: new Set(),
-  },
   chat: {
     mode: "search",      // "search" | "fetch" | "serp" | "maps" | "ai" | "email" | "browse"
     provider: "auto",
@@ -48,7 +41,6 @@ const PAGE_META = {
   "/keys": { title: "密钥池", desc: "查看各平台已挂载 Key、实时余额、冷却状态与独立出口代理" },
   "/chat": { title: "调试台", desc: "交互式测试自动链路或指定平台的 Search / Fetch / SERP / Maps / AI / Email / Browse" },
   "/history": { title: "请求历史", desc: "查看最近 200 条调用记录、耗时与降级详情" },
-  "/research": { title: "选型调研", desc: "2026-12-14 实测汇总与免费联网搜索 API 对比库" },
   "/proxy": { title: "代理池", desc: "住宅代理供应商池 · 按国家领取已自检的代理 · 流量与 IP 干净度统计" },
   "/guide": { title: "接入与设置", desc: "Skill 一键安装 · MCP 接入（Claude Code / Codex / OpenCode）· REST API" },
 };
@@ -223,14 +215,7 @@ function render() {
     const box = $("#chat-messages");
     if (box) box.scrollTop = box.scrollHeight;
   } else if (state.route === "/history") view.innerHTML = renderHistory();
-  else if (state.route === "/research") {
-    if (!state.research.data) {
-      view.innerHTML = '<div class="card"><p class="muted" style="text-align:center;padding:30px 0">⏳ 正在加载调研数据...</p></div>';
-      loadResearchData();
-    } else {
-      view.innerHTML = renderResearch();
-    }
-  } else if (state.route === "/proxy") {
+  else if (state.route === "/proxy") {
     view.innerHTML = renderProxy();
     if (!state.proxy.loaded && !state.proxy.loading) loadProxy();
   } else if (state.route === "/guide") view.innerHTML = renderGuide();
@@ -1071,262 +1056,6 @@ function renderHistory() {
   `;
 }
 
-/* ---------- 页面 6：选型调研 ---------- */
-
-async function loadResearchData() {
-  try {
-    const res = await fetch("/research-data.json", { credentials: "same-origin" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    state.research.data = await res.json();
-    if (state.route === "/research") render();
-  } catch (err) {
-    toast("error", "加载调研数据失败：" + err.message);
-  }
-}
-
-function renderResearch() {
-  const d = state.research.data;
-  const r = state.research;
-  const s = d.summary20261214;
-  const ex = d.excel20261209;
-
-  const subTabs = [
-    ["summary", "🎯 2026-12-14 实测汇总"],
-    ["recommended", `🏆 免费推荐榜 (${ex.recommended.length})`],
-    ["excluded", `🚫 剔除清单 (${ex.excluded.length})`],
-    ["unverified", `❓ 社区未核实 (${ex.unverified.length})`],
-    ["sources", `📚 评测说明与来源 (${ex.sources.length})`],
-  ]
-    .map(([id, label]) => `<button class="tab-btn ${r.tab === id ? "active" : ""}" data-act="research-tab" data-tab="${id}">${label}</button>`)
-    .join("");
-
-  let body = "";
-  if (r.tab === "summary") {
-    const recCards = s.recommendations
-      .map(
-        (it) => `
-          <div class="rec-card">
-            <div><span class="pill pill-${esc(it.badge)}">${esc(it.category)}</span></div>
-            <div class="rec-plan">${esc(it.plan)}</div>
-          </div>
-        `,
-      )
-      .join("");
-
-    const searchRows = s.searchBench.rows
-      .map(
-        (x) => `<tr><td><strong>${esc(x.platform)}</strong></td><td class="mono">${esc(x.latency)}</td><td><span class="stars">${esc(x.quality)}</span></td><td>${esc(x.freeTier)}</td></tr>`,
-      )
-      .join("");
-
-    const fetchRows = s.fetchBench.rows
-      .map(
-        (x) => `<tr><td><strong>${esc(x.platform)}</strong></td><td><strong>${esc(x.quality)}</strong></td><td>${esc(x.freeTier)}</td><td><span class="pill pill-ok">${esc(x.overall)}</span></td></tr>`,
-      )
-      .join("");
-
-    const serpRows = s.serpBench.rows
-      .map(
-        (x) => `<tr><td><strong>${esc(x.platform)}</strong></td><td class="mono">${esc(x.latency)}</td><td>${esc(x.fields)}</td><td>${esc(x.freeTier)}</td></tr>`,
-      )
-      .join("");
-
-    const fmtRows = s.formatCleanliness
-      .map(
-        (x) => `<tr><td><span class="stars">${esc(x.stars)}</span></td><td><strong>${esc(x.platforms)}</strong></td><td>${esc(x.desc)}</td></tr>`,
-      )
-      .join("");
-
-    body = `
-      <div class="notice-bar">⚠️ ${esc(s.disclaimer)}</div>
-
-      <div class="card" style="margin-bottom:16px">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">一、推荐组合（${esc(d.updatedAt)}）</h2>
-            <div class="card-sub">按 Search / Fetch / SERP 场景拆分的实测优选方案</div>
-          </div>
-          <a class="btn btn-sm btn-primary" href="#/routing">去路由编排 →</a>
-        </div>
-        <div class="rec-grid">${recCards}</div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title"><span class="pill pill-search">二、Search</span> 搜索横评</h2>
-            <div class="card-sub">测试样本：${esc(s.searchBench.scope)}</div>
-          </div>
-        </div>
-        <div class="table-wrap"><table><thead><tr><th>平台</th><th>延迟</th><th>质量</th><th>免费额度</th></tr></thead><tbody>${searchRows}</tbody></table></div>
-        <ul class="note-list">${s.searchBench.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
-      </div>
-
-      <div class="card" style="margin-bottom:16px">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title"><span class="pill pill-fetch">三、Fetch</span> 难页抓取横评</h2>
-            <div class="card-sub">测试样本：${esc(s.fetchBench.scope)}</div>
-          </div>
-        </div>
-        <div class="table-wrap"><table><thead><tr><th>平台</th><th>质量分</th><th>免费额度</th><th>综合分</th></tr></thead><tbody>${fetchRows}</tbody></table></div>
-        <ul class="note-list">${s.fetchBench.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
-      </div>
-
-      <div class="card" style="margin-bottom:16px">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title"><span class="pill pill-serp">四、SERP</span> 排名接口横评</h2>
-            <div class="card-sub">实时体检 vs 慢速深度 SEO 分析</div>
-          </div>
-        </div>
-        <div class="table-wrap"><table><thead><tr><th>平台</th><th>延迟</th><th>返回字段</th><th>免费额度</th></tr></thead><tbody>${serpRows}</tbody></table></div>
-        <ul class="note-list">${s.serpBench.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">五、返回格式规整度</h2>
-            <div class="card-sub">面向程序解析与 LLM 消费的干净程度</div>
-          </div>
-        </div>
-        <div class="table-wrap"><table><thead><tr><th>星级</th><th>平台</th><th>特点与注意点</th></tr></thead><tbody>${fmtRows}</tbody></table></div>
-      </div>
-    `;
-  } else if (r.tab === "recommended") {
-    const q = r.q.trim().toLowerCase();
-    const list = ex.recommended.filter((row) => {
-      if (r.filter === "no-card" && (row["要绑卡?"] || "").includes("要")) return false;
-      if (r.filter === "monthly" && !(row["是否滚动/重置"] || "").includes("月")) return false;
-      if (q) {
-        const hay = Object.values(row).join(" ").toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-    const rowsHtml = list
-      .map((row) => {
-        const key = row["推荐排名"] + ":" + row["平台"];
-        const open = r.openRows.has(key);
-        const url = row["官网"];
-        return `
-          <tr class="row-click" data-act="research-toggle-row" data-rkey="${esc(key)}">
-            <td><span class="rank-num">${esc(row["推荐排名"])}</span></td>
-            <td>
-              <strong>${esc(row["平台"])}</strong>
-              ${url ? ` <a href="${esc(url)}" target="_blank" rel="noreferrer" onclick="event.stopPropagation()" style="font-size:11.5px">官网↗</a>` : ""}
-              <div class="muted" style="font-size:12px;margin-top:2px">${esc(row["适用场景"])}</div>
-            </td>
-            <td class="mono">${esc(row["中文质量(1-10)"])} / ${esc(row["英文质量(1-10)"])}</td>
-            <td>
-              <div><strong>${esc(row["约合每月次数"])}</strong></div>
-              <div class="muted" style="font-size:11.5px">${esc(row["是否滚动/重置"])}</div>
-            </td>
-            <td>${esc(row["要绑卡?"])}</td>
-            <td>${esc(row["超额后价格"] || "–")}</td>
-            <td style="font-size:12.5px;color:var(--text-2);max-width:260px">${esc(row["点评"])}</td>
-          </tr>
-          ${
-            open
-              ? `<tr class="detail-row"><td colspan="7">
-                   <div class="detail-grid">
-                     <div><strong>免费额度原文：</strong>${esc(row["免费额度（官网原话换算）"])}</div>
-                     <div><strong>注册门槛：</strong>${esc(row["注册门槛"])}</div>
-                     <div><strong>免费档限速：</strong>${esc(row["免费档限速"])}</div>
-                     <div><strong>返回内容 / 擅长：</strong>${esc(row["返回内容"])} · ${esc(row["擅长"])}</div>
-                     <div><strong>核实情况：</strong>${esc(row["核实情况"])}</div>
-                     <div><strong>评分依据｜置信度：</strong>${esc(row["评分依据｜置信度"])}</div>
-                   </div>
-                 </td></tr>`
-              : ""
-          }
-        `;
-      })
-      .join("");
-
-    body = `
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">免费联网搜索 API 推荐榜（${esc(d.excelDate)} 官网核实）</h2>
-            <div class="card-sub">点击任意一行可展开查看免费额度原文、限速、核实状态与评分依据</div>
-          </div>
-        </div>
-        <div class="filter-bar">
-          <div class="seg-group">
-            <button class="seg-btn ${r.filter === "all" ? "active" : ""}" data-act="research-filter" data-filter="all">全部 (${ex.recommended.length})</button>
-            <button class="seg-btn ${r.filter === "no-card" ? "active" : ""}" data-act="research-filter" data-filter="no-card">不需绑卡</button>
-            <button class="seg-btn ${r.filter === "monthly" ? "active" : ""}" data-act="research-filter" data-filter="monthly">按月重置</button>
-          </div>
-          <input id="research-q" type="text" placeholder="搜索平台、场景、点评..." value="${esc(r.q)}" style="flex:1;min-width:200px">
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>#</th><th>平台与适用场景</th><th>中/英分</th><th>约合月额度</th><th>绑卡</th><th>超额价格</th><th>点评</th></tr></thead>
-            <tbody>${rowsHtml || '<tr><td colspan="7" class="muted" style="text-align:center;padding:24px">无匹配平台</td></tr>'}</tbody>
-          </table>
-        </div>
-      </div>
-    `;
-  } else if (r.tab === "excluded") {
-    const keys = ex.excluded.length ? Object.keys(ex.excluded[0]) : [];
-    const rowsHtml = ex.excluded
-      .map(
-        (row) => `<tr>${keys
-          .map((k) => {
-            const v = row[k] || "";
-            if (/^https?:\/\//.test(v)) return `<td><a href="${esc(v)}" target="_blank" rel="noreferrer">${esc(v)}</a></td>`;
-            return `<td>${k === keys[0] ? `<strong>${esc(v)}</strong>` : esc(v)}</td>`;
-          })
-          .join("")}</tr>`,
-      )
-      .join("");
-    body = `
-      <div class="card">
-        <div class="card-head">
-          <div><h2 class="card-title">剔除清单（${ex.excluded.length} 家）</h2><div class="card-sub">额度过少、一次性、无免费档、偏贵或即将下线的平台</div></div>
-        </div>
-        <div class="table-wrap"><table><thead><tr>${keys.map((k) => `<th>${esc(k)}</th>`).join("")}</tr></thead><tbody>${rowsHtml}</tbody></table></div>
-      </div>
-    `;
-  } else if (r.tab === "unverified") {
-    const keys = ex.unverified.length ? Object.keys(ex.unverified[0]) : [];
-    const rowsHtml = ex.unverified
-      .map((row) => `<tr>${keys.map((k, idx) => `<td>${idx === 0 ? `<strong>${esc(row[k])}</strong>` : esc(row[k])}</td>`).join("")}</tr>`)
-      .join("");
-    body = `
-      <div class="card">
-        <div class="card-head">
-          <div><h2 class="card-title">社区说法未核实（${ex.unverified.length} 家）</h2><div class="card-sub">来自社区帖子提及，官网尚未核实，仅供参考</div></div>
-        </div>
-        <div class="table-wrap"><table><thead><tr>${keys.map((k) => `<th>${esc(k)}</th>`).join("")}</tr></thead><tbody>${rowsHtml}</tbody></table></div>
-      </div>
-    `;
-  } else {
-    const srcRows = ex.sources
-      .map((row) => {
-        const link = row["链接"] || "";
-        return `<tr><td><strong>${esc(row["来源"])}</strong></td><td>${esc(row["语言"])}</td><td>${/^https?:\/\//.test(link) ? `<a href="${esc(link)}" target="_blank" rel="noreferrer">${esc(link)}</a>` : esc(link)}</td></tr>`;
-      })
-      .join("");
-    body = `
-      <div class="stack">
-        <div class="card">
-          <div class="card-head"><div><h2 class="card-title">调研口径与说明（${esc(d.excelDate)}）</h2></div></div>
-          <ul class="note-list" style="margin-top:0">${ex.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
-        </div>
-        <div class="card">
-          <div class="card-head"><div><h2 class="card-title">质量分第三方基准来源（${ex.sources.length} 份）</h2></div></div>
-          <div class="table-wrap"><table><thead><tr><th>来源</th><th>语言</th><th>链接</th></tr></thead><tbody>${srcRows}</tbody></table></div>
-        </div>
-      </div>
-    `;
-  }
-
-  return `<div class="tabs">${subTabs}</div>${body}`;
-}
-
 /* ---------- 页面 7：接入与设置 ---------- */
 
 /* ---------- 监控（简化版：KPI + 趋势 + 引擎健康 + 最近错误） ---------- */
@@ -1470,7 +1199,7 @@ function renderMonitor() {
 
 /* ---------- 接入与设置：MCP / Skill 两种接入 + REST ---------- */
 
-const GH_REPO = "sasharun/search2api";
+const GH_REPO = "Tentoxa/search2api";
 
 function guideCommands(token) {
   const origin = location.origin;
@@ -2231,16 +1960,6 @@ document.addEventListener("click", async (ev) => {
     return;
   }
 
-  if (act === "research-tab") { state.research.tab = actEl.dataset.tab; render(); return; }
-  if (act === "research-filter") { state.research.filter = actEl.dataset.filter; render(); return; }
-  if (act === "research-toggle-row") {
-    const k = actEl.dataset.rkey;
-    if (state.research.openRows.has(k)) state.research.openRows.delete(k);
-    else state.research.openRows.add(k);
-    render();
-    return;
-  }
-
   if (act === "mon-range") {
     state.monitor.range = actEl.dataset.range;
     state.monitor.data = null; state.monitor.error = "";
@@ -2365,9 +2084,6 @@ document.addEventListener("input", (ev) => {
   }
   if (ev.target.id === "hist-q") {
     state.histFilter.q = ev.target.value;
-    render();
-  } else if (ev.target.id === "research-q") {
-    state.research.q = ev.target.value;
     render();
   }
 });
