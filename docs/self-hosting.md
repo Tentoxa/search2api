@@ -9,6 +9,7 @@ additions. `main` stays an unchanged copy of upstream.
 | Region for Parallel, e.g. the EU endpoint | `PARALLEL_BASE_URL` |
 | Search token without access to the dashboard | `SEARCH2API_CLIENT_TOKEN` |
 | Choice of the MCP tools | `SEARCH2API_MCP_TOOLS` |
+| Provider requests only through the proxy pool | `SEARCH2API_EGRESS=pool`, see below |
 | Docker image, built on every push | `Dockerfile`, `.github/workflows/image.yml` |
 
 The static price comparison page of upstream is removed.
@@ -41,6 +42,19 @@ volumes:
 `--public-origin` must match the address in the browser; other hosts are refused. Provider keys are added
 in the dashboard and stored in `/data/config.json`. With `PARALLEL_BASE_URL` set, Parallel needs a key,
 because its keyless server runs only in the US.
+
+## Proxy pool only
+
+With `SEARCH2API_EGRESS=pool` every request to a provider leaves through the pool under **Proxy pools** (HTTP or
+SOCKS5):
+
+- Each key is bound to its own proxy, so the provider always sees the same address. The binding is stored in
+  `/data/egress.json` and survives restarts. It can be changed in **API keys → Edit**.
+- If a proxy fails twice in a row before a request is sent, the key gets another free proxy and keeps it.
+- There is no direct fallback. Without a working proxy the request fails, and code that would connect directly is
+  blocked, including keyless access and Steel browser sessions.
+- TLS is checked end to end, so a proxy sees the provider's host name but not the key or the query.
+- Each provider may have exactly one active key, and a rate limit is never answered by changing the proxy.
 
 ## Update from upstream
 

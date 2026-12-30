@@ -4,7 +4,8 @@ import type { EngineConfig, PolyConfig } from './config.js';
 import type { UsageStore } from './usage.js';
 import { quotaStatus, remainingPct, requestCost } from './quota.js';
 import { fetchRemoteQuotaCached, recordRemoteConsumption } from './status.js';
-import { HttpError, KeyPoolExhaustedError, parseRetryAfterMs, QuotaExhaustedError, TargetFetchError } from './engines/base.js';
+import { HttpError, KeyPoolExhaustedError, parseRetryAfterMs, QuotaExhaustedError, splitKeys, TargetFetchError } from './engines/base.js';
+import { accountRule, withKey } from './egress.js';
 import { hasTimeFilter, normalizeSearchTime, describeSearchTime } from './search-time.js';
 import { abortable } from './abort.js';
 
@@ -181,6 +182,8 @@ export class SearchRouter {
       if (!adapter || !e || (!onlyEngine && !isCapabilityEnabled(e, kind)) || !hasHandler) continue;
       if (kind === 'ai' && aiPlatform && !(adapter.meta.aiPlatforms ?? []).includes(aiPlatform)) continue;
       if (!onlyEngine && !hasAvailableCredentials(adapter, e, kind)) continue;
+      const rule = accountRule(e.keys?.length ? e.keys.filter((k) => k.enabled && k.key.trim()).length : splitKeys(e.apiKey).length);
+      if (rule) { skipped.push({ engine: id, ok: false, ms: 0, error: `${id}: ${rule}` }); continue; }
       let keys = e.keys;
       if (opts.onlyKeyId && keys) {
         const picked = keys.find((k) => k.id === opts.onlyKeyId);
@@ -356,7 +359,7 @@ export class SearchRouter {
         const at = Date.now();
         let value: ExecValue;
         try {
-          value = await abortable<ExecValue>(this.invoke(c, kind, input), signal);
+          value = await abortable<ExecValue>(withKey(c.adapter.meta.id, c.ctx.keys?.find((k) => k.enabled)?.id ?? 'k_1', () => this.invoke(c, kind, input)), signal);
           signal.throwIfAborted();
         } catch (err) {
           const elapsed = Date.now() - at;

@@ -332,6 +332,29 @@ export class ProxyService {
     return { ok: true, info, checks, bytes };
   }
 
+  /** One exit per enabled pool for the provider requests of this server (src/egress.ts). */
+  egressEndpoints(): { id: string; upstream: UpstreamTarget }[] {
+    return this.pools()
+      .filter((pool) => pool.enabled && pool.weight !== 0)
+      .map((pool) => {
+        // The same session every time, so that a gateway with sessions keeps the address too.
+        const caps = poolCaps(pool);
+        const digest = sha(pool.id);
+        const session = (pool.sidStyle ?? getVendor(pool.vendor).sidStyle) === "digits" ? String(parseInt(digest.slice(0, 12), 16)).slice(0, 8) : digest.slice(0, 10);
+        const creds = this.buildCredentials(pool, { sticky: caps.sticky, minutes: caps.maxStickyMinutes || 30, sessionId: session });
+        return { id: pool.id, upstream: this.upstreamFor(pool, creds.user, creds.pass) };
+      });
+  }
+
+  recordEgress(poolId: string, traffic: { up: number; down: number; failed: boolean }): void {
+    const counter = this.store.counter(poolId);
+    counter.up += traffic.up;
+    counter.down += traffic.down;
+    counter.conns++;
+    if (traffic.failed) counter.connErrors++;
+    this.store.markDirty();
+  }
+
   async lease(input: LeaseInput, reqHost?: string): Promise<Record<string, unknown>> {
     const country = input.country === undefined || input.country === null || input.country === "" ? DEFAULT_LEASE_COUNTRY : normalizeCountry(input.country);
     if (input.country && input.country !== "any" && input.country !== "*" && !country) throw new ProxyError("country must be a 2-letter ISO code (or 'any')", "INVALID_INPUT");

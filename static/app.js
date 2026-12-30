@@ -657,7 +657,11 @@ function renderKeys() {
         ? `<div class="muted" style="font-size:11px" title="AI 答案额度（按 UTC 日本地计数）">AI 今日 ${aiq.usedToday}/${aiq.dailyLimit ?? "∞"} · ${aiq.cooledUntil ? "已满，" : ""}${fmtTime(aiq.cooledUntil || aiq.resetAt)} 重置</div>`
         : "";
 
-      const proxyHtml = k.proxyUrlMasked
+      const proxyHtml = state.config.settings.egress === "pool"
+        ? k.exit
+          ? `<span class="mono">${esc(k.exit.address)}</span><div class="muted" style="font-size:11px">${esc([k.exit.exitIp, k.exit.country].filter(Boolean).join(" · ") || "Checking the address…")} · since ${fmtTime(k.exit.since)}${k.exit.reason === "failover" ? " · replaced a failed proxy" : ""}${k.exit.paused ? " · not responding" : ""}</div>`
+          : '<span class="muted">Assigned on first use</span>'
+        : k.proxyUrlMasked
         ? `<span class="mono" title="${esc(k.proxyUrlMasked)}">${esc(k.proxyUrlMasked)}</span>`
         : '<span class="muted">直连</span>';
       const browserProxyHtml = k.browserProxyUrlMasked ? `<div class="muted mono" style="font-size:11px" title="浏览器代理（Steel 会话）">🌐 ${esc(k.browserProxyUrlMasked)}</div>` : "";
@@ -1387,11 +1391,15 @@ function openEditKeyModal(engineId, keyId) {
         <label>备注标签</label>
         <input type="text" name="label" value="${esc(k.label)}">
       </div>
-      <div class="form-group">
+      ${state.config.settings.egress === "pool" ? `<div class="form-group">
+        <label>Proxy of this key</label>
+        <select name="poolId"><option value="">Keep ${esc(k.exit?.address || "")}</option><option value="auto">Another free proxy</option></select>
+        <div class="form-hint">The key keeps its proxy. It gets another one only when the proxy stops responding.</div>
+      </div>` : `<div class="form-group">
         <label>独立出口代理（留空表示直连，填新地址覆盖）</label>
         <input type="text" name="proxyUrl" placeholder="${k.proxyUrlMasked ? "当前：" + esc(k.proxyUrlMasked) + "（留空保持不变，填 clear 清除）" : "http://user:pass@host:port"}">
         <div class="form-hint">若想清除已配代理，输入 <code>clear</code> 后保存。</div>
-      </div>
+      </div>`}
       ${engineId === "steel" ? `<div class="form-group">
         <label>浏览器代理（Steel 会话用的自有代理，免费；设置后此 Key 的 Browse 走会话模式）</label>
         <input type="text" name="browserProxyUrl" placeholder="${k.browserProxyUrlMasked ? "当前：" + esc(k.browserProxyUrlMasked) + "（留空保持不变，填 clear 清除）" : "http://user:pass@host:port 或 socks5://..."}">
@@ -1413,6 +1421,16 @@ function openEditKeyModal(engineId, keyId) {
       </div>
     </form>
   `);
+  if (state.config.settings.egress === "pool") {
+    api("/api/proxy/pools").then(({ pools, egress }) => {
+      const taken = new Set(Object.values(egress.assignments).map((a) => a.proxyId));
+      const free = pools.filter((p) => p.enabled && !taken.has(p.id));
+      document.querySelector("#modal-edit-key select[name=poolId]")?.insertAdjacentHTML(
+        "beforeend",
+        free.map((p) => `<option value="${esc(p.id)}">${esc(p.label || `${p.host}:${p.port}`)}</option>`).join(""),
+      );
+    }).catch((err) => toast("error", err.message));
+  }
 }
 
 function openEngineProxyModal(engineId) {
@@ -1563,6 +1581,7 @@ async function loadProxy() {
       api("/api/proxy/settings"),
     ]);
     px.pools = pools.pools || [];
+    px.egress = pools.egress;
     px.leases = leases.leases || [];
     px.stats = stats;
     px.settings = settings.settings;
@@ -1620,7 +1639,13 @@ function renderProxy() {
       <td>${fmtBytesPx(l.bytesUp + l.bytesDown)} <span class="muted">${l.conns} 连接</span></td>
       <td>${l.report ? (l.report.ok ? "✓" : `✗ ${esc(l.report.reason || "")}`) : "—"}</td>
       <td class="muted" style="font-size:12px">${esc(fmtTime(l.createdAt))}</td></tr>`).join("");
+  const eg = px.egress?.mode === "pool" ? px.egress : null;
   return `
+    ${eg ? `<div class="card" style="margin-bottom:16px">
+      <div class="card-head"><div><h2 class="card-title">Provider traffic <span class="pill ${eg.total > eg.paused.length ? "pill-ok" : "pill-err"}">Proxy pool only</span></h2>
+        <p class="muted" style="margin:4px 0 0">Each key has its own fixed proxy from this pool and gets another one only when it fails. Direct connections are blocked; without a working proxy the request fails.</p></div></div>
+      <p style="margin:0">${eg.total - eg.paused.length} of ${eg.total} proxies ready · ${Object.keys(eg.assignments).length} assigned to keys</p>
+    </div>` : ""}
     <div class="card" style="margin-bottom:16px">
       <div class="card-head"><div><h2 class="card-title">中继网关</h2>
         <p class="muted" style="margin:4px 0 0">${relay.listening ? `✅ 正在监听 ${esc(relay.host)}:${relay.port}（同一端口支持 HTTP 代理与 SOCKS5）` : `⚠️ 未运行${relay.error ? "：" + esc(relay.error) : "（添加代理池后重启服务即启动）"}`} · 对外地址 <code>${esc(host)}:${px.settings?.relayPort ?? ""}</code></p></div>
@@ -2126,6 +2151,7 @@ document.addEventListener("submit", async (ev) => {
       label: String(fd.get("label") || ""),
       baseUrl: String(fd.get("baseUrl") || ""),
     };
+    if (fd.get("poolId")) body.poolId = fd.get("poolId");
     const proxy = String(fd.get("proxyUrl") || "").trim();
     if (proxy.toLowerCase() === "clear") body.proxyUrl = "";
     else if (proxy) body.proxyUrl = proxy;

@@ -41,6 +41,7 @@ import { VERSION } from "./version.js";
 import { mountSecurity } from "./web/security.js";
 import { ProxyStore } from "./proxy/store.js";
 import { ProxyService } from "./proxy/service.js";
+import { PoolEgress, blockDirectRequests, poolOnly, setPoolEgress } from "./egress.js";
 import { mountProxyRoutes } from "./proxy/routes.js";
 import { startRelay } from "./proxy/relay.js";
 import { PROXY_DEFAULTS } from "./proxy/config.js";
@@ -189,6 +190,17 @@ async function main(): Promise<void> {
   };
 
   const proxy = new ProxyService({ getConfig, saveConfig: (next) => saveConfig(next), store: proxyStore });
+  if (poolOnly()) {
+    setPoolEgress(new PoolEgress({
+      file: path.join(configDir(), "egress.json"),
+      endpoints: () => proxy.egressEndpoints(),
+      keys: () => getConfig().engines.flatMap((engine) => (engine.keys ?? []).map((key) => `${engine.id}:${key.id}`)),
+      lookup: async ({ upstream }) => (await proxy.selfCheck(upstream, { allowHosting: true })).info ?? {},
+      onTraffic: (id, traffic) => proxy.recordEgress(id, traffic),
+    }));
+    blockDirectRequests();
+    console.error(`[search2api] Provider requests leave only through the proxy pool (${proxy.egressEndpoints().length} proxies)`);
+  }
   const relayState: { listening: boolean; host?: string; port?: number; error?: string } = { listening: false };
   /** Start the relay once there is a pool (or relayEnabled:true); called at boot and after pools are added. */
   let relayStarting: Promise<void> | null = null;

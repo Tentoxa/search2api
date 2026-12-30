@@ -1,3 +1,4 @@
+import { assertDirectAllowed } from "../egress.js";
 import type { EngineContext, KeyEntry } from "../types.js";
 import { HttpError, httpRaw, resolveActiveEntries, TargetFetchError, type ResolvedKeySlot } from "./base.js";
 
@@ -189,7 +190,8 @@ type PwBrowser = any;
 type PwPage = any;
 
 let pwLoader: Promise<any> | null = null;
-export function loadPlaywright(): Promise<any> {
+export async function loadPlaywright(): Promise<any> {
+  assertDirectAllowed("The Steel browser session");
   pwLoader ??= import("playwright-core").catch((err) => {
     pwLoader = null;
     throw new Error(`steel: 会话模式需要 playwright-core（npm i playwright-core）: ${(err as Error).message}`);

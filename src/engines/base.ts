@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { ProxyAgent, fetch as undiciFetch } from "undici";
+import { assertDirectAllowed, poolOnly, poolRequest } from "../egress.js";
 import type { EngineContext, KeyEntry } from "../types.js";
 import { VERSION } from "../version.js";
 
@@ -119,6 +120,7 @@ export const proxiedFetch = (url: string | URL, init: any): Promise<Response> =>
   undiciFetch(url, init) as unknown as Promise<Response>;
 
 export function getProxyDispatcher(proxyUrl?: string): ProxyAgent | undefined {
+  assertDirectAllowed("This request");
   const clean = validateProxyUrl(proxyUrl);
   if (!clean) return undefined;
   let agent = proxyAgents.get(clean);
@@ -152,6 +154,11 @@ export async function httpRaw(url: string, init: RequestInit = {}, opts: HttpOpt
     "user-agent": USER_AGENT,
     ...Object.fromEntries(new Headers(init.headers ?? undefined)),
   };
+  if (poolOnly()) {
+    const res = await poolRequest(url, { ...init, signal, headers });
+    if (!res.ok) throw new HttpError(res.status, res.body, url, res.headers.get("retry-after"), res.headers);
+    return { body: res.body, headers: res.headers, status: res.status };
+  }
   const dispatcher = getProxyDispatcher(opts.proxyUrl);
   const fetchInit: RequestInit & { dispatcher?: unknown } = { ...init, signal, headers };
   if (dispatcher) fetchInit.dispatcher = dispatcher;

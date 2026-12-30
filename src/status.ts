@@ -1,3 +1,4 @@
+import { egressStatus, withKey, type Assignment } from "./egress.js";
 import type { AiKeyQuota, EngineAdapter, EngineContext, KeyBalance, RemoteQuota } from "./types.js";
 import type { PolyConfig } from "./config.js";
 import type { EngineUsage, UsageStore } from "./usage.js";
@@ -118,6 +119,15 @@ export function maskKey(key?: string): string {
   return `${keys.length} 把 Key (${maskSingleKey(keys[0])} 等)`;
 }
 
+/** The proxy a key is bound to in proxy pool mode. */
+function keyExit(cfg: PolyConfig, engineId: string, keyId: string): (Assignment & { address: string; paused: boolean }) | undefined {
+  const egress = egressStatus();
+  const assignment = egress.assignments[`${engineId}:${keyId}`];
+  if (!assignment) return undefined;
+  const pool = cfg.proxyPools?.find((p) => p.id === assignment.proxyId);
+  return { ...assignment, address: pool ? pool.label || `${pool.host}:${pool.port}` : assignment.proxyId, paused: egress.paused.includes(assignment.proxyId) };
+}
+
 export function maskExtraValue(field: string, value?: string): string {
   if (!value) return "";
   if (field === "proxyUrl" || /proxyurl$/i.test(field)) {
@@ -160,7 +170,7 @@ export async function fetchRemoteQuotaCached(
       try {
         const snapshot = await abortable(Promise.resolve().then(() => {
           signal.throwIfAborted();
-          return adapter.remoteQuota!({ ...ctx, signal });
+          return withKey(adapter.meta.id, ctx.keys?.find((k) => k.enabled)?.id ?? "k_1", () => adapter.remoteQuota!({ ...ctx, signal }));
         }), signal);
         const quota = addConsumption(snapshot, entry.consumed);
         if (cacheGeneration === generation && pendingQuotas.get(key) === entry) remoteCache.set(key, { at: Date.now(), quota });
@@ -234,6 +244,7 @@ export async function buildStatus(
         enabled: k.enabled,
         proxyUrlMasked: maskExtraValue("proxyUrl", k.proxyUrl),
         baseUrl: k.baseUrl || "",
+        exit: keyExit(cfg, meta.id, k.id),
         balance: info.balance ?? k.balance ?? null,
         ...(k.aiDailyLimit !== undefined ? { aiDailyLimit: k.aiDailyLimit } : {}),
         ...(k.browserProxyUrl ? { browserProxyUrlMasked: maskExtraValue("proxyUrl", k.browserProxyUrl) } : {}),

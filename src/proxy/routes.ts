@@ -6,6 +6,7 @@
  *                                PUT /api/proxy/pools/order {ids}, POST /api/proxy/pools/:id/test, PUT /api/proxy/pools/:id/quota,
  *                                POST /api/proxy/pools/:id/balance, GET/PUT /api/proxy/settings, GET /api/proxy/vendors
  */
+import { egressStatus } from "../egress.js";
 import type { Context, Hono } from "hono";
 import type { PolyConfig } from "../config.js";
 import { nextPriority, normalizePool, normalizeProxySettings, orderPools, poolCaps, poolsFromLines, PROXY_DEFAULTS, reorderPools } from "./config.js";
@@ -116,7 +117,7 @@ export function mountProxyRoutes(app: Hono, deps: ProxyRouteDeps): void {
     }),
   );
 
-  app.get("/api/proxy/pools", (c) => c.json({ ok: true, pools: orderPools(svc.pools()).map((p) => svc.poolView(p)) }));
+  app.get("/api/proxy/pools", (c) => c.json({ ok: true, egress: egressStatus(), pools: orderPools(svc.pools()).map((p) => svc.poolView(p)) }));
 
   /** Lease order: body {ids:[poolId or label, ...]} -> priorities 1..n in that order; unlisted pools follow in their current order. */
   app.put("/api/proxy/pools/order", async (c) => {

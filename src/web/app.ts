@@ -1,3 +1,4 @@
+import { accountRule, assignProxy, poolOnly, withKey } from "../egress.js";
 import { Hono } from "hono";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -155,6 +156,7 @@ function publicConfig(cfg: PolyConfig, adapters: EngineAdapter[]) {
       port: cfg.settings.port,
       tokenSet: Boolean(process.env.SEARCH2API_TOKEN || cfg.settings.token),
       routingMode: cfg.settings.routingMode ?? "priority",
+      egress: poolOnly() ? "pool" : "direct",
       defaultNumResults: cfg.settings.defaultNumResults === undefined ? 5 : cfg.settings.defaultNumResults,
       strictFreeMode: cfg.settings.strictFreeMode ?? false,
       requestTimeoutMs: cfg.settings.requestTimeoutMs ?? 45_000,
@@ -700,6 +702,9 @@ export function buildWebApp(deps: WebDeps) {
     const body: any = await c.req.json().catch(() => null);
     const rawKeys = splitKeys(typeof body?.keys === "string" ? body.keys : typeof body?.key === "string" ? body.key : "");
     if (!rawKeys.length) return c.json({ error: "请输入至少一把 API Key" }, 400);
+    const active = deps.getConfig().engines.find((e) => e.id === engineId)?.keys?.filter((k) => k.enabled && !rawKeys.includes(k.key)).length ?? 0;
+    const rule = accountRule(active + rawKeys.length);
+    if (rule) return c.json({ error: rule }, 400);
 
     let proxyUrl: string | undefined;
     if (typeof body?.proxyUrl === "string" && body.proxyUrl.trim()) {
@@ -749,6 +754,7 @@ export function buildWebApp(deps: WebDeps) {
     if (added > 0 && !eng.enabled) eng.enabled = true;
     syncEngineKeys(eng);
     deps.saveConfig(next);
+    if (poolOnly() && added) assignProxy(engineId, eng.keys[eng.keys.length - 1].id);
     return c.json({ ok: true, added, skipped });
   });
 
@@ -764,6 +770,13 @@ export function buildWebApp(deps: WebDeps) {
     if (!eng || !entry) return c.json({ error: "找不到对应 Key" }, 404);
 
     if (typeof body.label === "string") entry.label = body.label.trim() || undefined;
+    if (poolOnly() && typeof body.poolId === "string" && body.poolId) {
+      try {
+        assignProxy(engineId, keyId, body.poolId === "auto" ? undefined : body.poolId);
+      } catch (err) {
+        return c.json({ error: (err as Error).message }, 400);
+      }
+    }
     if (typeof body.enabled === "boolean") entry.enabled = body.enabled;
     if (Object.hasOwn(body, "proxyUrl")) {
       if (!body.proxyUrl || !String(body.proxyUrl).trim()) {
@@ -872,7 +885,7 @@ export function buildWebApp(deps: WebDeps) {
     const targets = body?.keyId ? eng.keys.filter((k) => k.id === body.keyId) : eng.keys.filter((k) => k.enabled);
     const results = await Promise.all(
       targets.map(async (entry) => {
-        const balance = await adapter.checkKeyBalance!(entry, { extra: eng.extra, signal: c.req.raw.signal });
+        const balance = await withKey(adapter.meta.id, entry.id, () => adapter.checkKeyBalance!(entry, { extra: eng.extra, signal: c.req.raw.signal }));
         entry.balance = balance;
         return { keyId: entry.id, balance };
       }),
@@ -893,7 +906,7 @@ export function buildWebApp(deps: WebDeps) {
       const targets = eng.keys.filter((k) => k.enabled);
       await Promise.all(
         targets.map(async (entry) => {
-          entry.balance = await adapter.checkKeyBalance!(entry, { extra: eng.extra, signal: c.req.raw.signal });
+          entry.balance = await withKey(adapter.meta.id, entry.id, () => adapter.checkKeyBalance!(entry, { extra: eng.extra, signal: c.req.raw.signal }));
         }),
       );
       summary[adapter.meta.id] = targets.length;
