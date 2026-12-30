@@ -1,4 +1,5 @@
 import { egressStatus, withKey, type Assignment } from "./egress.js";
+import { parallelAccount } from "./account.js";
 import type { AiKeyQuota, EngineAdapter, EngineContext, KeyBalance, RemoteQuota } from "./types.js";
 import type { PolyConfig } from "./config.js";
 import type { EngineUsage, UsageStore } from "./usage.js";
@@ -245,7 +246,7 @@ export async function buildStatus(
         proxyUrlMasked: maskExtraValue("proxyUrl", k.proxyUrl),
         baseUrl: k.baseUrl || "",
         exit: keyExit(cfg, meta.id, k.id),
-        balance: info.balance ?? k.balance ?? null,
+        balance: (meta.id === "parallel" ? parallelAccount()?.balance : undefined) ?? info.balance ?? k.balance ?? null,
         ...(k.aiDailyLimit !== undefined ? { aiDailyLimit: k.aiDailyLimit } : {}),
         ...(k.browserProxyUrl ? { browserProxyUrlMasked: maskExtraValue("proxyUrl", k.browserProxyUrl) } : {}),
         ...(info.aiQuota ? { aiQuota: info.aiQuota } : {}),

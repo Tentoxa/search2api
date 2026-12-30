@@ -1,4 +1,4 @@
-import { accountRule, assignProxy, ensureProxy, poolOnly, unassignProxy, withKey } from "../egress.js";
+import { accountRule, assignProxy, ensureProxy, moveProxy, poolOnly, unassignProxy, withKey } from "../egress.js";
 import { Hono } from "hono";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ import { maskExtraValue, maskKey } from "../status.js";
 import { clearKeyCooldown, splitKeys, validateProxyUrl } from "../engines/base.js";
 import { MAX_EMAIL_BATCH, RouterError, type RouterErrorCode, type SearchRouter } from "../router.js";
 import { VERSION } from "../version.js";
+import { parallelAccount } from "../account.js";
 
 const staticDir = fileURLToPath(new URL("../../static/", import.meta.url));
 
@@ -695,6 +696,72 @@ export function buildWebApp(deps: WebDeps) {
     }
     deps.saveConfig(next);
     return c.json({ ok: true, config: publicConfig(deps.getConfig(), deps.adapters) });
+  });
+
+  // --- Parallel account access (balance and key creation) ---
+  let creatingKey = false;
+  /**
+   * Creates a search key with the account. The first one is used right away. Another one is added
+   * turned off, because a fresh key needs a while before every region accepts it.
+   */
+  const createParallelKey = async () => {
+    if (creatingKey) throw new Error("A key is already being created");
+    creatingKey = true;
+    try {
+      const rawKey = await parallelAccount()!.createKey("search2api");
+      const next = cloneConfig(deps.getConfig());
+      const eng = next.engines.find((e) => e.id === "parallel")!;
+      eng.keys = eng.keys ?? [];
+      const first = !eng.keys.some((k) => k.enabled && k.key.trim());
+      const entry: KeyEntry = { id: makeKeyId("parallel", rawKey), label: "Created by the account", key: rawKey, enabled: first };
+      eng.keys.push(entry);
+      if (first) eng.enabled = true;
+      syncEngineKeys(eng);
+      if (first && poolOnly()) {
+        moveProxy("parallel", "account", entry.id);
+        ensureProxy("parallel", entry.id);
+      }
+      deps.saveConfig(next);
+    } finally {
+      creatingKey = false;
+    }
+  };
+
+  app.get("/api/account/parallel", (c) => c.json(parallelAccount()?.view() ?? { connected: false }));
+
+  app.put("/api/account/parallel", async (c) => {
+    const body: any = await c.req.json().catch(() => null);
+    const clientId = typeof body?.clientId === "string" ? body.clientId.trim() : "";
+    const clientSecret = typeof body?.clientSecret === "string" ? body.clientSecret.trim() : "";
+    if (!clientId || !clientSecret) return c.json({ error: "Client ID and client secret are required" }, 400);
+    const account = parallelAccount();
+    if (!account) return c.json({ error: "Account access is not available" }, 400);
+    try {
+      await account.connect(clientId, clientSecret);
+      const hasKey = deps.getConfig().engines.find((e) => e.id === "parallel")?.keys?.some((k) => k.enabled && k.key.trim());
+      if (!hasKey) await createParallelKey();
+      return c.json({ ok: true, createdKey: !hasKey, ...account.view() });
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  app.post("/api/account/parallel/key", async (c) => {
+    if (!parallelAccount()?.connected) return c.json({ error: "Connect the account first" }, 400);
+    try {
+      await createParallelKey();
+      return c.json({ ok: true });
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  app.delete("/api/account/parallel", (c) => {
+    parallelAccount()?.disconnect();
+    const next = cloneConfig(deps.getConfig());
+    for (const k of next.engines.find((e) => e.id === "parallel")?.keys ?? []) if (k.balance?.shared) delete k.balance;
+    deps.saveConfig(next);
+    return c.json({ ok: true });
   });
 
   // --- Per-Key Pool CRUD, Single-Key Test & Balance Query ---

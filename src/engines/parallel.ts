@@ -1,6 +1,7 @@
 import type { EngineAdapter, EngineContext, FetchInput, KeyBalance, KeyEntry, SearchInput, SearchOutcome } from "../types.js";
 import { optionalCap as cap, HttpError, httpJson, NeedsKeyError, resolveActiveEntries, runWithKeyEntries, TargetFetchError } from "./base.js";
 import { withHostedMcp } from "./hosted-mcp.js";
+import { parallelAccount } from "../account.js";
 
 const SIGNUP = "https://platform.parallel.ai";
 /** Same variable as the official SDKs, e.g. https://eu.parallel.ai for processing in the EU. */
@@ -103,6 +104,11 @@ async function fetchUrl(input: FetchInput, ctx: EngineContext): Promise<string> 
 }
 
 async function checkKeyBalance(entry: KeyEntry, ctx: EngineContext): Promise<KeyBalance> {
+  // With account access the real balance is free to read; without it a small search only proves the key.
+  const account = parallelAccount();
+  if (account?.connected) {
+    return account.refreshBalance().catch((err: Error) => ({ unit: "status", label: `异常 (${err.message})`, checkedAt: new Date().toISOString(), ok: false, error: err.message }));
+  }
   const checkedAt = new Date().toISOString();
   try {
     await httpJson<any>(

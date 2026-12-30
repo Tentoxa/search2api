@@ -43,6 +43,7 @@ import { ProxyStore } from "./proxy/store.js";
 import { ProxyService } from "./proxy/service.js";
 import { PoolEgress, blockDirectRequests, poolOnly, setPoolEgress } from "./egress.js";
 import { mountProxyRoutes } from "./proxy/routes.js";
+import { ParallelAccount, setParallelAccount } from "./account.js";
 import { startRelay } from "./proxy/relay.js";
 import { PROXY_DEFAULTS } from "./proxy/config.js";
 
@@ -195,10 +196,16 @@ async function main(): Promise<void> {
     // Removed or disabled keys give their proxy back; newly enabled keys get one when they are added.
     poolEgress?.sync();
   };
-  const activeEgressKeys = () =>
-    getConfig().engines.flatMap((engine) =>
+  const activeParallelKey = () => getConfig().engines.find((engine) => engine.id === "parallel")?.keys?.find((key) => key.enabled && key.key.trim())?.id;
+  const account = new ParallelAccount({ file: path.join(configDir(), "account-parallel.json"), keyId: () => activeParallelKey() ?? "account" });
+  setParallelAccount(account);
+  const activeEgressKeys = () => [
+    ...getConfig().engines.flatMap((engine) =>
       (engine.keys ?? []).filter((key) => key.enabled && key.key.trim()).map((key) => `${engine.id}:${key.id}`),
-    );
+    ),
+    // Without a search key the account keeps a proxy of its own.
+    ...(account.connected && !activeParallelKey() ? ["parallel:account"] : []),
+  ];
 
   const proxy = new ProxyService({ getConfig, saveConfig: (next) => saveConfig(next), store: proxyStore });
   if (poolOnly()) {
@@ -213,6 +220,10 @@ async function main(): Promise<void> {
     blockDirectRequests();
     console.error(`[search2api] Provider requests leave only through the proxy pool (${proxy.egressEndpoints().length} proxies)`);
   }
+  // The balance stays current without anybody opening the dashboard.
+  const refreshAccount = () => void (account.connected && account.refreshBalance().catch((err: Error) => console.error(`[search2api] Parallel balance: ${err.message}`)));
+  setInterval(refreshAccount, 10 * 60_000).unref();
+  refreshAccount();
   const relayState: { listening: boolean; host?: string; port?: number; error?: string } = { listening: false };
   /** Start the relay once there is a pool (or relayEnabled:true); called at boot and after pools are added. */
   let relayStarting: Promise<void> | null = null;

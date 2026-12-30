@@ -31,6 +31,8 @@ const state = {
   guideTab: "skill",
   guideToken: "",
   unauthorized: false,
+  account: null,
+  accountLoading: false,
   proxy: { loaded: false, loading: false, pools: [], leases: [], stats: null, settings: null, relay: null, by: "pool", test: {} },
 };
 
@@ -98,6 +100,8 @@ function logoHtml(e) {
 function summarizeEngineBalance(e) {
   const enabledKeys = (e.keys || []).filter((k) => k.enabled !== false);
   const withBal = enabledKeys.filter((k) => k.balance && k.balance.label);
+  const shared = withBal.find((k) => k.balance.shared);
+  if (shared) return shared.balance.label;
   if (!withBal.length) return "";
   if (withBal.length === 1) return withBal[0].balance.label;
 
@@ -620,6 +624,54 @@ function renderExtraPanel(kind, title, sub) {
 
 /* ---------- 页面 3：密钥池（sub2api / CPA 风格账号表） ---------- */
 
+/** Optional account access of Parallel: balance in dollars and key creation. */
+function renderAccount() {
+  const a = state.account;
+  if (!a) {
+    if (!state.accountLoading) loadAccount();
+    return "";
+  }
+  if (!a.connected) {
+    return `<div class="card" style="margin-top:16px"><details class="advanced">
+      <summary>Advanced: account access (balance and key creation)</summary>
+      <p class="muted" style="font-size:13px">Optional. Create an <strong>Account API client credential</strong> on <a href="https://platform.parallel.ai" target="_blank" rel="noreferrer">platform.parallel.ai</a> with exactly these rights: <strong>List apps</strong>, <strong>Create API keys</strong>, <strong>Read balance</strong>. Then the balance is shown here, and a search key is created if there is none.</p>
+      <form id="account-form" autocomplete="off">
+        <div class="form-group"><label>Client ID</label><input type="text" name="clientId" required autocomplete="off"></div>
+        <div class="form-group"><label>Client secret</label><input type="password" name="clientSecret" required autocomplete="new-password"></div>
+        <button class="btn btn-primary btn-sm" type="submit">Connect</button>
+      </form>
+    </details></div>`;
+  }
+  const bal = a.balance;
+  return `<div class="card" style="margin-top:16px">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">Account <span class="pill ${a.error ? "pill-err" : "pill-ok"}">${a.error ? "Error" : "Connected"}</span></h2>
+        <div class="card-sub mono">${esc(a.clientId)}</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-sm" data-act="account-key">Create a new search key</button>
+        <button class="btn btn-sm btn-danger" data-act="account-disconnect">Disconnect</button>
+      </div>
+    </div>
+    ${bal ? `<div style="font-size:22px;font-weight:700;color:${bal.ok ? "var(--green)" : "var(--red)"}">${esc(bal.label)}</div><div class="muted" style="font-size:12px">Updated ${fmtTime(bal.checkedAt)} · refreshed every 10 minutes</div>` : ""}
+    ${a.error ? `<p style="color:var(--red)">${esc(a.error)}</p>` : ""}
+    ${a.extraScopes?.length ? `<p class="muted" style="font-size:12px">⚠️ This credential has more rights than needed: ${esc(a.extraScopes.join(", "))}</p>` : ""}
+  </div>`;
+}
+
+async function loadAccount() {
+  state.accountLoading = true;
+  try {
+    state.account = await api("/api/account/parallel");
+    if (state.route === "/keys") render();
+  } catch (err) {
+    if (err.message !== "unauthorized") toast("error", err.message);
+  } finally {
+    state.accountLoading = false;
+  }
+}
+
 function renderKeys() {
   const priorityIds = ["keenable", "epochal", "octen", "tavily", "jina", "exa", "serper", "apify", "parallel", "firecrawl", "serpapi"];
   const orderedIds = [...priorityIds, ...state.status.map((e) => e.id).filter((id) => !priorityIds.includes(id))];
@@ -727,6 +779,7 @@ function renderKeys() {
              </div>`
       }
     </div>
+    ${cur.id === "parallel" ? renderAccount() : ""}
   `;
 }
 
@@ -1913,6 +1966,20 @@ document.addEventListener("click", async (ev) => {
     return;
   }
 
+  if (act === "account-key" || act === "account-disconnect") {
+    const remove = act === "account-disconnect";
+    if (!confirm(remove ? "Remove the stored account credential?" : "Create another search key with the account? It is added turned off.")) return;
+    try {
+      await api(remove ? "/api/account/parallel" : "/api/account/parallel/key", remove ? { method: "DELETE" } : { method: "POST", body: {} });
+      state.account = null;
+      await refreshAll(true);
+      toast("ok", remove ? "Account disconnected" : "Key created. Switch it on in about an hour.");
+    } catch (err) {
+      toast("error", err.message);
+    }
+    return;
+  }
+
   if (act === "engine-balance") {
     const eng = actEl.dataset.engine;
     const cur = engineById(eng);
@@ -2115,6 +2182,22 @@ document.addEventListener("input", (ev) => {
 
 document.addEventListener("submit", async (ev) => {
   const form = ev.target;
+  if (form.id === "account-form") {
+    ev.preventDefault();
+    const fd = new FormData(form);
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+      const result = await api("/api/account/parallel", { method: "PUT", body: { clientId: fd.get("clientId"), clientSecret: fd.get("clientSecret") } });
+      state.account = result;
+      await refreshAll(true);
+      toast("ok", result.createdKey ? "Account connected and search key created. A new key can need an hour in the EU." : "Account connected");
+    } catch (err) {
+      toast("error", err.message);
+      button.disabled = false;
+    }
+    return;
+  }
   if (form.id === "chat-form") {
     ev.preventDefault();
     const input = $("#chat-input");

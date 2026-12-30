@@ -60,6 +60,18 @@ SOCKS5):
 - Per-key or per-engine outbound proxy settings do not apply in this mode; every key gets its proxy from the
   pool. A rate limit is never answered by changing the proxy.
 
+## Parallel account access (optional)
+
+**API keys → Parallel → Advanced: account access** takes an Account API client credential from
+platform.parallel.ai with exactly **List apps**, **Create API keys** and **Read balance**. With it
+
+- the balance is shown in dollars, refreshed every 10 minutes, and marked below $1;
+- a search key is created if there is none. Another one can be added on demand and starts turned off,
+  because a fresh key needs about an hour on the EU endpoint.
+
+The credential is stored in `/data/account-parallel.json` (mode 0600), is never sent to the browser and uses
+the proxy of the search key in proxy pool mode. The search token cannot reach it.
+
 ## Update from upstream
 
 ```bash

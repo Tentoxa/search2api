@@ -166,6 +166,15 @@ export class PoolEgress {
     return Boolean(this.assigned(key));
   }
 
+  /** Hands the proxy of one binding to another, so the provider keeps seeing the same address. */
+  move(from: string, to: string): void {
+    const assignment = this.assignments[from];
+    if (!assignment) return;
+    delete this.assignments[from];
+    this.assignments[to] = assignment;
+    this.save();
+  }
+
   /** Frees the proxy of a key, for example when the key is deleted or turned off. */
   release(key: string): void {
     if (!this.assignments[key]) return;
@@ -294,6 +303,10 @@ export function ensureProxy(engineId: string, keyId: string): void {
   if (!current) throw new Error("Proxy pool mode is off");
   const key = `${engineId}:${keyId}`;
   if (!current.has(key)) current.assign(key, "auto");
+}
+
+export function moveProxy(engineId: string, fromKeyId: string, toKeyId: string): void {
+  current?.move(`${engineId}:${fromKeyId}`, `${engineId}:${toKeyId}`);
 }
 
 /** Frees the proxy of a key when the key is removed, so another key can use it. */

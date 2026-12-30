@@ -17,6 +17,8 @@ export interface KeyBalance {
   checkedAt: string;
   ok: boolean;
   error?: string;
+  /** The balance of the whole account, the same for every key. */
+  shared?: boolean;
 }
 
 export interface KeyEntry {
