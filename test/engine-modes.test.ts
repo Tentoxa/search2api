@@ -51,12 +51,21 @@ test("Exa fetch asks for fresh standard text without a character limit", async (
   assert.equal(body.text.maxCharacters, undefined);
 });
 
-test("Firecrawl fetch scrapes fresh Markdown for Germany with a longer timeout", async () => {
+test("Firecrawl fetch scrapes fresh Markdown without a location by default", async () => {
   assert.equal(await FIRECRAWL.fetchUrl!({ url: "https://example.com" }, ctx()), "# page");
   const body = calls.find((call) => call.url === "https://api.firecrawl.dev/v2/scrape")!.body;
   assert.deepEqual(body.formats, ["markdown"]);
   assert.equal(body.onlyMainContent, true);
   assert.equal(body.maxAge, 0);
   assert.equal(body.timeout, 120_000);
-  assert.deepEqual(body.location, { country: "DE", languages: ["de"] });
+  assert.equal(body.location, undefined);
+});
+
+test("Firecrawl fetch uses DE automatically for .de domains and honors an explicit location", async () => {
+  await FIRECRAWL.fetchUrl!({ url: "https://shop.example.de/p" }, ctx());
+  assert.deepEqual(calls.at(-1)!.body.location, { country: "DE" });
+  await FIRECRAWL.fetchUrl!({ url: "https://shop.example.de/p", location: "at" }, ctx());
+  assert.deepEqual(calls.at(-1)!.body.location, { country: "AT" });
+  await FIRECRAWL.fetchUrl!({ url: "https://shop.example.com/p", location: "DE" }, ctx());
+  assert.deepEqual(calls.at(-1)!.body.location, { country: "DE" });
 });

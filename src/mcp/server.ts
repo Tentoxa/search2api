@@ -99,13 +99,23 @@ export function buildMcpServer(deps: McpDeps): McpServer {
       title: "Fetch URL",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       description:
-        "Fetch one web page and return its main content as Markdown, rotating across extraction providers (Jina Reader, Firecrawl, Parallel, Tavily, Exa) with failover. Use it to read a URL the user or a previous search_web result already names; it does not discover links or crawl a site. Only http and https URLs are accepted. The result names the provider that succeeded, lists failed attempts and truncates content beyond 50,000 characters with a marker; if every provider fails, the tool returns an error listing each provider's reason.",
+        "Fetch one web page and return its main content as Markdown, rotating across extraction providers (Jina Reader, Firecrawl, Parallel, Tavily, Exa) with failover. Use it to read a URL the user or a previous search_web result already names; it does not discover links or crawl a site. Only http and https URLs are accepted. The result names the provider that succeeded, lists failed attempts and truncates content beyond 50,000 characters with a marker; if every provider fails, the tool returns an error listing each provider's reason. Firecrawl loads from the US by default and from Germany automatically for .de domains; pass location only when a specific country view is wanted (e.g. DE for German prices/availability on a .com shop).",
       inputSchema: {
         url: z.string().url().describe("Absolute http(s) URL of the page to fetch, including scheme and host"),
+        location: z
+          .string()
+          .regex(/^[A-Za-z]{2}$/)
+          .optional()
+          .describe("Optional two-letter country code for Firecrawl (e.g. DE, US, AT). Omit for the default; .de domains use DE automatically. Other providers ignore it."),
       },
     },
-    async ({ url }, extra) => {
-      const r = await withRouterDiagnostics(deps.router.fetchUrl({ url }, { signal: deps.requestSignal ? AbortSignal.any([extra.signal, deps.requestSignal]) : extra.signal }));
+    async ({ url, location }, extra) => {
+      const r = await withRouterDiagnostics(
+        deps.router.fetchUrl(
+          { url, ...(location ? { location: location.toUpperCase() } : {}) },
+          { signal: deps.requestSignal ? AbortSignal.any([extra.signal, deps.requestSignal]) : extra.signal },
+        ),
+      );
       const MAX = 50_000;
       const text =
         r.markdown.length > MAX

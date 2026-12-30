@@ -79,6 +79,8 @@ export interface SearchInput {
 
 export interface FetchInput {
   url: string;
+  /** Optional two-letter country code for Firecrawl; .de domains default to DE otherwise. */
+  location?: string;
 }
 
 export interface SerpOrganicItem {

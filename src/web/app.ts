@@ -287,6 +287,11 @@ export function buildWebApp(deps: WebDeps) {
     const body: any = await c.req.json().catch(() => null);
     const url = typeof body?.url === "string" ? body.url.trim() : "";
     if (!url) return c.json({ ok: false, code: "INVALID_INPUT", error: "url 不能为空" }, 400);
+    const rawLocation = typeof body?.location === "string" ? body.location.trim() : "";
+    if (rawLocation && !/^[A-Za-z]{2}$/.test(rawLocation)) {
+      return c.json({ ok: false, code: "INVALID_INPUT", error: "location must be a two-letter country code (e.g. DE)" }, 400);
+    }
+    const location = rawLocation ? rawLocation.toUpperCase() : undefined;
     const provider =
       typeof body?.provider === "string"
         ? body.provider.trim()
@@ -296,7 +301,10 @@ export function buildWebApp(deps: WebDeps) {
     const onlyEngine = provider && provider !== "auto" ? provider : undefined;
     const started = Date.now();
     try {
-      const res = await deps.router.fetchUrl({ url }, { onlyEngine, signal: c.req.raw.signal });
+      const res = await deps.router.fetchUrl(
+        { url, ...(location ? { location } : {}) },
+        { onlyEngine, signal: c.req.raw.signal },
+      );
       return c.json({
         ok: true,
         engine: res.engine,

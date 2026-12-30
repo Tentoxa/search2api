@@ -46,6 +46,14 @@ async function search(input: SearchInput, ctx: EngineContext): Promise<SearchOut
 
 async function fetchUrl(input: FetchInput, ctx: EngineContext): Promise<string> {
   const hasKeys = resolveActiveEntries("firecrawl", ctx).length > 0;
+  let country = input.location?.trim().toUpperCase();
+  if (!country) {
+    try {
+      if (new URL(input.url).hostname.toLowerCase().endsWith(".de")) country = "DE";
+    } catch {
+      // invalid URLs are rejected before reaching the engine
+    }
+  }
   const j = await runWithKeyEntries(
     "firecrawl",
     ctx,
@@ -62,7 +70,7 @@ async function fetchUrl(input: FetchInput, ctx: EngineContext): Promise<string> 
             onlyMainContent: true,
             maxAge: 0,
             timeout: 120_000,
-            location: { country: "DE", languages: ["de"] },
+            ...(country ? { location: { country } } : {}),
           }),
         },
         { signal: ctx.signal, timeoutMs: 120_000, proxyUrl: slot.proxyUrl },
