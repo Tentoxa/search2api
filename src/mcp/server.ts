@@ -34,6 +34,8 @@ export interface McpDeps {
   proxy?: ProxyService;
   /** Names of the tools to offer; all of them when empty. */
   tools?: string[];
+  /** The caller may only search: no tool that changes settings, opens the dashboard or leases proxies. */
+  clientOnly?: boolean;
 }
 
 async function withRouterDiagnostics<T>(operation: Promise<T>): Promise<T> {
@@ -48,12 +50,15 @@ async function withRouterDiagnostics<T>(operation: Promise<T>): Promise<T> {
   }
 }
 
+const ADMIN_TOOLS = ["open_dashboard", "update_engine_config", "get_proxy", "report_proxy"];
+
 export function buildMcpServer(deps: McpDeps): McpServer {
   const server = new McpServer({ name: "search2api", version: VERSION, icons });
-  if (deps.tools?.length) {
+  if (deps.tools?.length || deps.clientOnly) {
+    const offered = (name: string) => (!deps.tools?.length || deps.tools.includes(name)) && !(deps.clientOnly && ADMIN_TOOLS.includes(name));
     const register = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
     server.registerTool = ((name: string, ...rest: unknown[]) =>
-      deps.tools!.includes(name) ? register(name, ...rest) : undefined) as typeof server.registerTool;
+      offered(name) ? register(name, ...rest) : undefined) as typeof server.registerTool;
   }
 
   server.registerTool(
