@@ -125,12 +125,21 @@ export function syncEngineKeys(engine: EngineConfig): EngineConfig {
 
   if (Array.isArray(engine.keys) && engine.keys.length > 0) {
     for (const raw of engine.keys) {
-      if (!raw || typeof raw.key !== "string" || !raw.key.trim()) continue;
-      const key = raw.key.trim();
-      if (seen.has(key)) continue;
-      seen.add(key);
+      if (!raw) continue;
+      const key = typeof raw.key === "string" ? raw.key.trim() : "";
+      const accountClientId = typeof raw.accountClientId === "string" ? raw.accountClientId.trim() : "";
+      const accountClientSecret = typeof raw.accountClientSecret === "string" ? raw.accountClientSecret.trim() : "";
+      const hasAccount = Boolean(accountClientId && accountClientSecret);
+      // A key can be omitted when an account credential creates and manages it.
+      if (!key && !hasAccount) continue;
+      const dedupe = key ? `key:${key}` : `account:${accountClientId}:${accountClientSecret}`;
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
       normalized.push({
-        id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : makeKeyId(engine.id, key),
+        id:
+          typeof raw.id === "string" && raw.id.trim()
+            ? raw.id.trim()
+            : makeKeyId(engine.id, key || `account:${accountClientId}:${accountClientSecret}`),
         label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : undefined,
         key,
         enabled: raw.enabled !== false,
@@ -141,6 +150,8 @@ export function syncEngineKeys(engine: EngineConfig): EngineConfig {
         ...(raw.aiDailyLimit === null || (typeof raw.aiDailyLimit === "number" && Number.isInteger(raw.aiDailyLimit) && raw.aiDailyLimit >= 0)
           ? { aiDailyLimit: raw.aiDailyLimit }
           : {}),
+        ...(hasAccount ? { accountClientId, accountClientSecret } : {}),
+        ...(raw.managedKey === true && hasAccount ? { managedKey: true } : {}),
       });
     }
   } else if (engine.apiKey) {
@@ -160,8 +171,9 @@ export function syncEngineKeys(engine: EngineConfig): EngineConfig {
   }
 
   engine.keys = normalized;
-  const activeKeys = normalized.filter((k) => k.enabled).map((k) => k.key);
-  engine.apiKey = activeKeys.length > 0 ? activeKeys.join(",") : normalized.length > 0 ? normalized.map((k) => k.key).join(",") : undefined;
+  const activeKeys = normalized.filter((k) => k.enabled).map((k) => k.key).filter(Boolean);
+  const allKeys = normalized.map((k) => k.key).filter(Boolean);
+  engine.apiKey = activeKeys.length > 0 ? activeKeys.join(",") : allKeys.length > 0 ? allKeys.join(",") : undefined;
   return engine;
 }
 

@@ -33,6 +33,12 @@ export interface KeyEntry {
   aiDailyLimit?: number | null;
   /** Steel: default proxy the cloud browser itself uses for browse/ai sessions (own proxy, free on every plan). Not the egress proxy for API calls (proxyUrl). */
   browserProxyUrl?: string;
+  /** Parallel: optional Account API client ID for this key (reads its balance and can create the key). */
+  accountClientId?: string;
+  /** Parallel: client secret for accountClientId. Stored privately and never sent to the browser. */
+  accountClientSecret?: string;
+  /** Parallel: the search key was created automatically by the account credential. */
+  managedKey?: boolean;
 }
 
 /** Local per-key AI answer quota (Searlo free accounts: 20 per UTC day). */

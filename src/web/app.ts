@@ -1,4 +1,4 @@
-import { accountRule, assignProxy, ensureProxy, moveProxy, poolOnly, unassignProxy, withKey } from "../egress.js";
+import { accountRule, assignProxy, egressStatus, ensureProxy, poolOnly, unassignProxy, withKey } from "../egress.js";
 import { Hono } from "hono";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,7 @@ import { maskExtraValue, maskKey } from "../status.js";
 import { clearKeyCooldown, splitKeys, validateProxyUrl } from "../engines/base.js";
 import { MAX_EMAIL_BATCH, RouterError, type RouterErrorCode, type SearchRouter } from "../router.js";
 import { VERSION } from "../version.js";
-import { parallelAccount } from "../account.js";
+import { ParallelAccount } from "../account.js";
 
 const staticDir = fileURLToPath(new URL("../../static/", import.meta.url));
 
@@ -698,72 +698,6 @@ export function buildWebApp(deps: WebDeps) {
     return c.json({ ok: true, config: publicConfig(deps.getConfig(), deps.adapters) });
   });
 
-  // --- Parallel account access (balance and key creation) ---
-  let creatingKey = false;
-  /**
-   * Creates a search key with the account. The first one is used right away. Another one is added
-   * turned off, because a fresh key needs a while before every region accepts it.
-   */
-  const createParallelKey = async () => {
-    if (creatingKey) throw new Error("A key is already being created");
-    creatingKey = true;
-    try {
-      const rawKey = await parallelAccount()!.createKey("search2api");
-      const next = cloneConfig(deps.getConfig());
-      const eng = next.engines.find((e) => e.id === "parallel")!;
-      eng.keys = eng.keys ?? [];
-      const first = !eng.keys.some((k) => k.enabled && k.key.trim());
-      const entry: KeyEntry = { id: makeKeyId("parallel", rawKey), label: "Created by the account", key: rawKey, enabled: first };
-      eng.keys.push(entry);
-      if (first) eng.enabled = true;
-      syncEngineKeys(eng);
-      if (first && poolOnly()) {
-        moveProxy("parallel", "account", entry.id);
-        ensureProxy("parallel", entry.id);
-      }
-      deps.saveConfig(next);
-    } finally {
-      creatingKey = false;
-    }
-  };
-
-  app.get("/api/account/parallel", (c) => c.json(parallelAccount()?.view() ?? { connected: false }));
-
-  app.put("/api/account/parallel", async (c) => {
-    const body: any = await c.req.json().catch(() => null);
-    const clientId = typeof body?.clientId === "string" ? body.clientId.trim() : "";
-    const clientSecret = typeof body?.clientSecret === "string" ? body.clientSecret.trim() : "";
-    if (!clientId || !clientSecret) return c.json({ error: "Client ID and client secret are required" }, 400);
-    const account = parallelAccount();
-    if (!account) return c.json({ error: "Account access is not available" }, 400);
-    try {
-      await account.connect(clientId, clientSecret);
-      const hasKey = deps.getConfig().engines.find((e) => e.id === "parallel")?.keys?.some((k) => k.enabled && k.key.trim());
-      if (!hasKey) await createParallelKey();
-      return c.json({ ok: true, createdKey: !hasKey, ...account.view() });
-    } catch (err) {
-      return c.json({ error: (err as Error).message }, 400);
-    }
-  });
-
-  app.post("/api/account/parallel/key", async (c) => {
-    if (!parallelAccount()?.connected) return c.json({ error: "Connect the account first" }, 400);
-    try {
-      await createParallelKey();
-      return c.json({ ok: true });
-    } catch (err) {
-      return c.json({ error: (err as Error).message }, 400);
-    }
-  });
-
-  app.delete("/api/account/parallel", (c) => {
-    parallelAccount()?.disconnect();
-    const next = cloneConfig(deps.getConfig());
-    for (const k of next.engines.find((e) => e.id === "parallel")?.keys ?? []) if (k.balance?.shared) delete k.balance;
-    deps.saveConfig(next);
-    return c.json({ ok: true });
-  });
-
   // --- Per-Key Pool CRUD, Single-Key Test & Balance Query ---
   app.post("/api/keys/:engineId", async (c) => {
     const engineId = c.req.param("engineId");
@@ -771,9 +705,36 @@ export function buildWebApp(deps: WebDeps) {
     if (!adapter) return c.json({ error: `未知平台: ${engineId}` }, 404);
     const body: any = await c.req.json().catch(() => null);
     const rawKeys = splitKeys(typeof body?.keys === "string" ? body.keys : typeof body?.key === "string" ? body.key : "");
-    if (!rawKeys.length) return c.json({ error: "请输入至少一把 API Key" }, 400);
-    const active = deps.getConfig().engines.find((e) => e.id === engineId)?.keys?.filter((k) => k.enabled && !rawKeys.includes(k.key)).length ?? 0;
-    const rule = accountRule(active + rawKeys.length);
+    const rawAccounts: any[] = Array.isArray(body?.accounts) ? body.accounts : [];
+    if (engineId !== "parallel" && rawAccounts.some((a) => a && (a.clientId || a.clientSecret))) {
+      return c.json({ error: "Account credentials are only supported for Parallel" }, 400);
+    }
+
+    type EntrySpec = { key: string; clientId: string; clientSecret: string; label: string };
+    const specs: EntrySpec[] = rawKeys.map((key) => ({ key, clientId: "", clientSecret: "", label: "" }));
+    for (const raw of rawAccounts) {
+      if (!raw || typeof raw !== "object") continue;
+      const spec: EntrySpec = {
+        key: typeof raw.key === "string" ? raw.key.trim() : "",
+        clientId: typeof raw.clientId === "string" ? raw.clientId.trim() : "",
+        clientSecret: typeof raw.clientSecret === "string" ? raw.clientSecret.trim() : "",
+        label: typeof raw.label === "string" ? raw.label.trim() : "",
+      };
+      if (!spec.key && !spec.clientId && !spec.clientSecret) continue;
+      if (spec.clientId || spec.clientSecret) {
+        if (!spec.clientId || !spec.clientSecret) {
+          return c.json({ error: "Client ID and client secret are both required" }, 400);
+        }
+      }
+      if (!spec.key && !(spec.clientId && spec.clientSecret)) continue;
+      specs.push(spec);
+    }
+    if (!specs.length) return c.json({ error: "Enter at least one API key or account credential" }, 400);
+    const plainSpecs = specs.filter((spec) => !spec.clientId && !spec.clientSecret);
+    const credentialSpecs = specs.filter((spec) => spec.clientId && spec.clientSecret);
+
+    const active = deps.getConfig().engines.find((e) => e.id === engineId)?.keys?.filter((k) => k.enabled && !specs.some((s) => s.key && s.key === k.key)).length ?? 0;
+    const rule = accountRule(active + specs.length);
     if (rule) return c.json({ error: rule }, 400);
 
     let proxyUrl: string | undefined;
@@ -802,47 +763,123 @@ export function buildWebApp(deps: WebDeps) {
     const eng = next.engines.find((e) => e.id === engineId);
     if (!eng) return c.json({ error: `平台未注册: ${engineId}` }, 404);
     eng.keys = eng.keys ?? [];
-    const existingSet = new Set(eng.keys.map((k) => k.key));
+    const existingSet = new Set(eng.keys.map((k) => k.key).filter(Boolean));
+    const existingAccount = new Set(
+      eng.keys.filter((k) => k.accountClientId && k.accountClientSecret).map((k) => `${k.accountClientId}\u0000${k.accountClientSecret}`),
+    );
     const baseLabel = typeof body?.label === "string" ? body.label.trim() : "";
     let added = 0;
     let skipped = 0;
-    const addedIds: string[] = [];
-    for (const rawKey of rawKeys) {
-      if (existingSet.has(rawKey)) {
+    const errors: string[] = [];
+
+    // Plain API keys: all keys get their proxies before anything is saved, so either all are in or none.
+    const plainAssigned: string[] = [];
+    const plainEntries: KeyEntry[] = [];
+    for (const spec of plainSpecs) {
+      if (existingSet.has(spec.key)) {
         skipped++;
         continue;
       }
-      existingSet.add(rawKey);
-      const idx = eng.keys.length + 1;
+      existingSet.add(spec.key);
+      const idx = eng.keys.length + plainEntries.length + 1;
       const entry: KeyEntry = {
-        id: makeKeyId(engineId, rawKey),
-        label: baseLabel ? (rawKeys.length > 1 ? `${baseLabel} #${added + 1}` : baseLabel) : `Key #${idx}`,
-        key: rawKey,
+        id: makeKeyId(engineId, spec.key),
+        label:
+          spec.label ||
+          (baseLabel ? (plainSpecs.length > 1 ? `${baseLabel} #${plainEntries.length + 1}` : baseLabel) : `Key #${idx}`),
+        key: spec.key,
         enabled: true,
         proxyUrl,
         baseUrl,
       };
-      eng.keys.push(entry);
-      addedIds.push(entry.id);
-      added++;
+      plainEntries.push(entry);
     }
-    if (added > 0 && !eng.enabled) eng.enabled = true;
-    syncEngineKeys(eng);
-    if (poolOnly() && addedIds.length) {
-      // Every active key gets its own free proxy before the config is saved, so either all are in or none.
-      const assigned: string[] = [];
+    if (poolOnly() && plainEntries.length) {
       try {
-        for (const id of addedIds) {
-          assignProxy(engineId, id);
-          assigned.push(id);
+        for (const entry of plainEntries) {
+          assignProxy(engineId, entry.id);
+          plainAssigned.push(entry.id);
         }
       } catch (err) {
-        for (const id of assigned) unassignProxy(engineId, id);
+        for (const id of plainAssigned) unassignProxy(engineId, id);
         return c.json({ error: (err as Error).message }, 400);
       }
     }
-    deps.saveConfig(next);
-    return c.json({ ok: true, added, skipped });
+    for (const entry of plainEntries) {
+      eng.keys.push(entry);
+      added++;
+    }
+
+    // Account credentials: the API key is optional and created automatically when omitted.
+    for (const spec of credentialSpecs) {
+      const credKey = `${spec.clientId}\u0000${spec.clientSecret}`;
+      if (existingAccount.has(credKey)) {
+        skipped++;
+        continue;
+      }
+      if (spec.key && existingSet.has(spec.key)) {
+        skipped++;
+        continue;
+      }
+      const id = spec.key
+        ? makeKeyId(engineId, spec.key)
+        : makeKeyId(engineId, `account:${spec.clientId}:${spec.clientSecret}`);
+      if (eng.keys.some((k) => k.id === id)) {
+        skipped++;
+        continue;
+      }
+      let assigned = false;
+      if (poolOnly()) {
+        try {
+          assignProxy(engineId, id);
+          assigned = true;
+        } catch (err) {
+          errors.push((err as Error).message);
+          continue;
+        }
+      }
+      try {
+        const account = new ParallelAccount({
+          clientId: spec.clientId,
+          clientSecret: spec.clientSecret,
+          keyId: () => id,
+          proxyUrl: () => proxyUrl,
+        });
+        await account.verify();
+        let key = spec.key;
+        let managedKey = false;
+        if (!key) {
+          key = await account.createKey(spec.label || baseLabel || "search2api");
+          managedKey = true;
+          if (existingSet.has(key)) throw new Error("The account returned an API key that already exists here");
+        }
+        const entry: KeyEntry = {
+          id,
+          label: spec.label || baseLabel || (managedKey ? "Created by account" : `Key #${eng.keys.length + 1}`),
+          key,
+          enabled: true,
+          proxyUrl,
+          baseUrl,
+          accountClientId: spec.clientId,
+          accountClientSecret: spec.clientSecret,
+          ...(managedKey ? { managedKey: true } : {}),
+        };
+        eng.keys.push(entry);
+        existingSet.add(key);
+        existingAccount.add(credKey);
+        added++;
+      } catch (err) {
+        if (assigned) unassignProxy(engineId, id);
+        errors.push((err as Error).message);
+      }
+    }
+
+    if (added > 0 && !eng.enabled) eng.enabled = true;
+    syncEngineKeys(eng);
+    if (added > 0) deps.saveConfig(next);
+    if (added === 0 && !skipped && errors.length) return c.json({ error: errors[0] }, 400);
+    if (added === 0 && !skipped) return c.json({ error: "Enter at least one API key or account credential" }, 400);
+    return c.json({ ok: true, added, skipped, ...(errors.length ? { errors } : {}) });
   });
 
   app.patch("/api/keys/:engineId/:keyId", async (c) => {
@@ -909,6 +946,71 @@ export function buildWebApp(deps: WebDeps) {
     }
     if (body.clearCooldown === true) {
       clearKeyCooldown(engineId, entry.key);
+    }
+    if (
+      engineId !== "parallel" &&
+      (Object.hasOwn(body, "accountClientId") || Object.hasOwn(body, "accountClientSecret"))
+    ) {
+      return c.json({ error: "Account credentials are only supported for Parallel" }, 400);
+    }
+    if (engineId === "parallel" && (Object.hasOwn(body, "accountClientId") || Object.hasOwn(body, "accountClientSecret"))) {
+      const rawId = Object.hasOwn(body, "accountClientId") ? String(body.accountClientId ?? "").trim() : undefined;
+      const rawSecret = Object.hasOwn(body, "accountClientSecret")
+        ? String(body.accountClientSecret ?? "").trim()
+        : undefined;
+      const existingId = entry.accountClientId?.trim() || "";
+      const existingSecret = entry.accountClientSecret?.trim() || "";
+      const hadAccount = Boolean(existingId || existingSecret);
+      const wantsClear = rawId !== undefined && rawId === "" && !rawSecret;
+      if (!rawId && !rawSecret && !hadAccount) {
+        // No credential was set and none was entered.
+      } else if (wantsClear) {
+        if (!entry.key.trim()) return c.json({ error: "A managed key needs a Client ID and secret or an API key" }, 400);
+        delete entry.accountClientId;
+        delete entry.accountClientSecret;
+        delete entry.managedKey;
+        delete entry.balance;
+      } else {
+        const nextId = rawId !== undefined ? rawId : existingId;
+        const nextSecret = rawSecret ? rawSecret : existingSecret;
+        if (!nextId || !nextSecret) {
+          return c.json({ error: "Client ID and client secret are both required" }, 400);
+        }
+        if (rawId !== undefined && rawId !== existingId && !rawSecret) {
+          return c.json({ error: "Enter the client secret for the new Client ID" }, 400);
+        }
+        if (nextId !== existingId || nextSecret !== existingSecret || !entry.key.trim()) {
+          const hadProxy = poolOnly() && Boolean(egressStatus().assignments[`${engineId}:${keyId}`]);
+          let temporaryProxy = false;
+          if (poolOnly() && !hadProxy) {
+            try {
+              assignProxy(engineId, keyId);
+              temporaryProxy = true;
+            } catch (err) {
+              return c.json({ error: (err as Error).message }, 400);
+            }
+          }
+          try {
+            const account = new ParallelAccount({
+              clientId: nextId,
+              clientSecret: nextSecret,
+              keyId: () => keyId,
+              proxyUrl: () => entry.proxyUrl,
+            });
+            await account.verify();
+            if (!entry.key.trim()) {
+              entry.key = await account.createKey(entry.label || "search2api");
+              entry.managedKey = true;
+            }
+            entry.accountClientId = nextId;
+            entry.accountClientSecret = nextSecret;
+          } catch (err) {
+            if (temporaryProxy && !entry.enabled) unassignProxy(engineId, keyId);
+            return c.json({ error: (err as Error).message }, 400);
+          }
+          if (temporaryProxy && !entry.enabled) unassignProxy(engineId, keyId);
+        }
+      }
     }
 
     syncEngineKeys(eng);

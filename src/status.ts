@@ -1,5 +1,4 @@
 import { egressStatus, withKey, type Assignment } from "./egress.js";
-import { parallelAccount } from "./account.js";
 import type { AiKeyQuota, EngineAdapter, EngineContext, KeyBalance, RemoteQuota } from "./types.js";
 import type { PolyConfig } from "./config.js";
 import type { EngineUsage, UsageStore } from "./usage.js";
@@ -23,6 +22,10 @@ export interface PublicKeyRow {
   aiQuota?: AiKeyQuota;
   /** Steel: per-key browser proxy (masked). */
   browserProxyUrlMasked?: string;
+  /** Parallel: account credential attached to this key (the secret is never exposed). */
+  accountClientId?: string;
+  accountManaged?: boolean;
+  hasAccountSecret?: boolean;
   cooledUntil: number;
   cooldownReason?: string;
   lastUsedAt?: number;
@@ -246,7 +249,10 @@ export async function buildStatus(
         proxyUrlMasked: maskExtraValue("proxyUrl", k.proxyUrl),
         baseUrl: k.baseUrl || "",
         exit: keyExit(cfg, meta.id, k.id),
-        balance: (meta.id === "parallel" ? parallelAccount()?.balance : undefined) ?? info.balance ?? k.balance ?? null,
+        balance: info.balance ?? k.balance ?? null,
+        ...(k.accountClientId ? { accountClientId: k.accountClientId } : {}),
+        ...(k.managedKey ? { accountManaged: true } : {}),
+        ...(k.accountClientId && k.accountClientSecret ? { hasAccountSecret: true } : {}),
         ...(k.aiDailyLimit !== undefined ? { aiDailyLimit: k.aiDailyLimit } : {}),
         ...(k.browserProxyUrl ? { browserProxyUrlMasked: maskExtraValue("proxyUrl", k.browserProxyUrl) } : {}),
         ...(info.aiQuota ? { aiQuota: info.aiQuota } : {}),

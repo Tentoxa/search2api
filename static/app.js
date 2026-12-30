@@ -31,8 +31,6 @@ const state = {
   guideTab: "skill",
   guideToken: "",
   unauthorized: false,
-  account: null,
-  accountLoading: false,
   proxy: { loaded: false, loading: false, pools: [], leases: [], stats: null, settings: null, relay: null, by: "pool", test: {} },
 };
 
@@ -624,54 +622,6 @@ function renderExtraPanel(kind, title, sub) {
 
 /* ---------- 页面 3：密钥池（sub2api / CPA 风格账号表） ---------- */
 
-/** Optional account access of Parallel: balance in dollars and key creation. */
-function renderAccount() {
-  const a = state.account;
-  if (!a) {
-    if (!state.accountLoading) loadAccount();
-    return "";
-  }
-  if (!a.connected) {
-    return `<div class="card" style="margin-top:16px"><details class="advanced">
-      <summary>Advanced: account access (balance and key creation)</summary>
-      <p class="muted" style="font-size:13px">Optional. Create an <strong>Account API client credential</strong> on <a href="https://platform.parallel.ai" target="_blank" rel="noreferrer">platform.parallel.ai</a> with exactly these rights: <strong>List apps</strong>, <strong>Create API keys</strong>, <strong>Read balance</strong>. Then the balance is shown here, and a search key is created if there is none.</p>
-      <form id="account-form" autocomplete="off">
-        <div class="form-group"><label>Client ID</label><input type="text" name="clientId" required autocomplete="off"></div>
-        <div class="form-group"><label>Client secret</label><input type="password" name="clientSecret" required autocomplete="new-password"></div>
-        <button class="btn btn-primary btn-sm" type="submit">Connect</button>
-      </form>
-    </details></div>`;
-  }
-  const bal = a.balance;
-  return `<div class="card" style="margin-top:16px">
-    <div class="card-head">
-      <div>
-        <h2 class="card-title">Account <span class="pill ${a.error ? "pill-err" : "pill-ok"}">${a.error ? "Error" : "Connected"}</span></h2>
-        <div class="card-sub mono">${esc(a.clientId)}</div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-sm" data-act="account-key">Create a new search key</button>
-        <button class="btn btn-sm btn-danger" data-act="account-disconnect">Disconnect</button>
-      </div>
-    </div>
-    ${bal ? `<div style="font-size:22px;font-weight:700;color:${bal.ok ? "var(--green)" : "var(--red)"}">${esc(bal.label)}</div><div class="muted" style="font-size:12px">Updated ${fmtTime(bal.checkedAt)} · refreshed every 10 minutes</div>` : ""}
-    ${a.error ? `<p style="color:var(--red)">${esc(a.error)}</p>` : ""}
-    ${a.extraScopes?.length ? `<p class="muted" style="font-size:12px">⚠️ This credential has more rights than needed: ${esc(a.extraScopes.join(", "))}</p>` : ""}
-  </div>`;
-}
-
-async function loadAccount() {
-  state.accountLoading = true;
-  try {
-    state.account = await api("/api/account/parallel");
-    if (state.route === "/keys") render();
-  } catch (err) {
-    if (err.message !== "unauthorized") toast("error", err.message);
-  } finally {
-    state.accountLoading = false;
-  }
-}
-
 function renderKeys() {
   const priorityIds = ["keenable", "epochal", "octen", "tavily", "jina", "exa", "serper", "apify", "parallel", "firecrawl", "serpapi"];
   const orderedIds = [...priorityIds, ...state.status.map((e) => e.id).filter((id) => !priorityIds.includes(id))];
@@ -729,6 +679,7 @@ function renderKeys() {
           <td>
             <div style="font-weight:600">${esc(k.label)}</div>
             <div class="mono muted">${esc(k.keyMasked)} ${k.baseUrl ? `<span class="pill pill-muted" style="font-size:10.5px;padding:1px 6px;margin-left:4px" title="自定义端点">${esc(k.baseUrl)}</span>` : ""}</div>
+            ${k.accountClientId ? `<div class="muted" style="font-size:11px">Account ${esc(k.accountClientId)}${k.accountManaged ? " · managed key" : ""}</div>` : ""}
             ${ktHtml}
           </td>
           <td>${balHtml}${aiqHtml}</td>
@@ -779,7 +730,6 @@ function renderKeys() {
              </div>`
       }
     </div>
-    ${cur.id === "parallel" ? renderAccount() : ""}
   `;
 }
 
@@ -1400,19 +1350,51 @@ function closeModal() {
   $("#modal-body").innerHTML = "";
 }
 
+function parallelKeyRowHtml(index) {
+  return `<div class="parallel-key-row" style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;margin-bottom:10px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <strong style="font-size:13px">Key / credential #${index}</strong>
+      <button type="button" class="btn btn-sm btn-danger" data-act="remove-key-row">Remove</button>
+    </div>
+    <div class="form-group" style="margin-bottom:8px">
+      <label>API key (optional when Client ID + secret are set)</label>
+      <input type="text" data-field="key" autocomplete="off" placeholder="Optional: paste an existing Parallel API key">
+    </div>
+    <div class="form-group" style="margin-bottom:8px">
+      <label>Client ID</label>
+      <input type="text" data-field="clientId" autocomplete="off" placeholder="Account API client ID">
+    </div>
+    <div class="form-group" style="margin-bottom:8px">
+      <label>Client secret</label>
+      <input type="password" data-field="clientSecret" autocomplete="new-password" placeholder="Account API client secret">
+    </div>
+    <div class="form-group" style="margin-bottom:0">
+      <label>Label (optional)</label>
+      <input type="text" data-field="label" autocomplete="off" placeholder="e.g. Work account">
+    </div>
+  </div>`;
+}
+
 function openAddKeyModal(engineId) {
   const e = engineById(engineId);
+  const isParallel = engineId === "parallel";
   openModal(`
     <h3>添加 ${esc(e.label)} API Key</h3>
     <form id="modal-add-key" data-engine="${esc(engineId)}">
-      <div class="form-group">
+      ${
+        isParallel
+          ? `<p class="muted" style="font-size:12.5px;margin-top:0">Each row is one key. Leave the API key empty when you enter a Client ID and secret: the search key is created automatically and its balance is managed. Create the credential on <a href="https://platform.parallel.ai" target="_blank" rel="noreferrer">platform.parallel.ai</a> with <strong>List apps</strong>, <strong>Create API keys</strong> and <strong>Read balance</strong>. A new key can need about an hour before the EU endpoint accepts it.</p>
+             <div id="parallel-key-rows">${parallelKeyRowHtml(1)}</div>
+             <button type="button" class="btn btn-sm" data-act="add-key-row" style="margin-bottom:12px">+ Add another key</button>`
+          : `<div class="form-group">
         <label>API Key（支持批量导入：每行一把或英文逗号分隔）</label>
         <textarea name="keys" rows="4" required placeholder="粘贴 1 把或多把 Key，自动去重..."></textarea>
       </div>
       <div class="form-group">
         <label>备注标签（可选）</label>
         <input type="text" name="label" placeholder="如：主号 / 备用池">
-      </div>
+      </div>`
+      }
       ${state.config.settings.egress === "pool" ? `<div class="form-hint" style="margin-bottom:10px">每个 Key 自动从代理池获得一个独立的固定出口 IP，无需设置。</div>` : `<div class="form-group">
         <label>独立出口代理（可选，留空直连）</label>
         <input type="text" name="proxyUrl" placeholder="http://user:pass@host:port">
@@ -1444,6 +1426,15 @@ function openEditKeyModal(engineId, keyId) {
         <label>备注标签</label>
         <input type="text" name="label" value="${esc(k.label)}">
       </div>
+      ${engineId === "parallel" ? `<div class="form-group">
+        <label>Client ID (optional account credential)</label>
+        <input type="text" name="accountClientId" value="${esc(k.accountClientId || "")}" autocomplete="off" placeholder="Account API client ID">
+      </div>
+      <div class="form-group">
+        <label>Client secret</label>
+        <input type="password" name="accountClientSecret" autocomplete="new-password" placeholder="${k.hasAccountSecret ? "Stored — leave blank to keep" : "Account API client secret"}">
+        <div class="form-hint">Reads the balance for this key. Leave both empty to remove the credential.</div>
+      </div>` : ""}
       ${state.config.settings.egress === "pool" ? `<div class="form-group">
         <label>Proxy of this key</label>
         <select name="poolId"><option value="">Keep ${esc(k.exit?.address || "")}</option><option value="auto">Another free proxy</option></select>
@@ -1895,6 +1886,20 @@ document.addEventListener("click", async (ev) => {
   }
 
   if (act === "open-add-key") { openAddKeyModal(actEl.dataset.engine); return; }
+  if (act === "add-key-row") {
+    const rows = document.querySelector("#parallel-key-rows");
+    if (!rows) return;
+    rows.insertAdjacentHTML("beforeend", parallelKeyRowHtml(rows.querySelectorAll(".parallel-key-row").length + 1));
+    return;
+  }
+  if (act === "remove-key-row") {
+    const row = actEl.closest(".parallel-key-row");
+    const rows = document.querySelector("#parallel-key-rows");
+    if (!row || !rows) return;
+    if (rows.querySelectorAll(".parallel-key-row").length > 1) row.remove();
+    else row.querySelectorAll("input").forEach((input) => { input.value = ""; });
+    return;
+  }
   if (act === "key-edit") { openEditKeyModal(actEl.dataset.engine, actEl.dataset.keyid); return; }
   if (act === "engine-proxy") { openEngineProxyModal(actEl.dataset.engine); return; }
 
@@ -1962,20 +1967,6 @@ document.addEventListener("click", async (ev) => {
     } finally {
       state.balanceLoading.delete(keyId);
       render();
-    }
-    return;
-  }
-
-  if (act === "account-key" || act === "account-disconnect") {
-    const remove = act === "account-disconnect";
-    if (!confirm(remove ? "Remove the stored account credential?" : "Create another search key with the account? It is added turned off.")) return;
-    try {
-      await api(remove ? "/api/account/parallel" : "/api/account/parallel/key", remove ? { method: "DELETE" } : { method: "POST", body: {} });
-      state.account = null;
-      await refreshAll(true);
-      toast("ok", remove ? "Account disconnected" : "Key created. Switch it on in about an hour.");
-    } catch (err) {
-      toast("error", err.message);
     }
     return;
   }
@@ -2182,22 +2173,6 @@ document.addEventListener("input", (ev) => {
 
 document.addEventListener("submit", async (ev) => {
   const form = ev.target;
-  if (form.id === "account-form") {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    const button = form.querySelector("button");
-    button.disabled = true;
-    try {
-      const result = await api("/api/account/parallel", { method: "PUT", body: { clientId: fd.get("clientId"), clientSecret: fd.get("clientSecret") } });
-      state.account = result;
-      await refreshAll(true);
-      toast("ok", result.createdKey ? "Account connected and search key created. A new key can need an hour in the EU." : "Account connected");
-    } catch (err) {
-      toast("error", err.message);
-      button.disabled = false;
-    }
-    return;
-  }
   if (form.id === "chat-form") {
     ev.preventDefault();
     const input = $("#chat-input");
@@ -2209,19 +2184,48 @@ document.addEventListener("submit", async (ev) => {
   if (form.id === "modal-add-key") {
     ev.preventDefault();
     const fd = new FormData(form);
+    let body;
+    if (form.dataset.engine === "parallel") {
+      const accounts = [...form.querySelectorAll(".parallel-key-row")]
+        .map((row) => {
+          const value = (field) => String(row.querySelector(`[data-field="${field}"]`)?.value || "").trim();
+          return {
+            key: value("key"),
+            clientId: value("clientId"),
+            clientSecret: value("clientSecret"),
+            label: value("label"),
+          };
+        })
+        .filter((row) => row.key || row.clientId || row.clientSecret);
+      if (!accounts.length) {
+        toast("error", "Enter at least one API key or Client ID + secret");
+        return;
+      }
+      body = {
+        accounts,
+        ...(state.config.settings.egress === "pool" ? {} : { proxyUrl: String(fd.get("proxyUrl") || "") }),
+        baseUrl: String(fd.get("baseUrl") || ""),
+      };
+    } else {
+      body = {
+        keys: String(fd.get("keys") || ""),
+        label: String(fd.get("label") || ""),
+        ...(state.config.settings.egress === "pool" ? {} : { proxyUrl: String(fd.get("proxyUrl") || "") }),
+        baseUrl: String(fd.get("baseUrl") || ""),
+      };
+    }
     try {
       const r = await api(`/api/keys/${encodeURIComponent(form.dataset.engine)}`, {
         method: "POST",
-        body: {
-          keys: String(fd.get("keys") || ""),
-          label: String(fd.get("label") || ""),
-          ...(state.config.settings.egress === "pool" ? {} : { proxyUrl: String(fd.get("proxyUrl") || "") }),
-          baseUrl: String(fd.get("baseUrl") || ""),
-        },
+        body,
       });
       closeModal();
       await refreshAll(true);
-      toast("ok", `成功导入 ${r.added} 把 Key` + (r.skipped ? `（跳过重复 ${r.skipped} 把）` : ""));
+      if (r.errors?.length) {
+        toast("error", `${r.added} added${r.skipped ? `, ${r.skipped} skipped` : ""}. ${r.errors[0]}`);
+      } else {
+        toast("ok", `成功导入 ${r.added} 把 Key` + (r.skipped ? `（跳过重复 ${r.skipped} 把）` : ""));
+      }
     } catch (err) {
       toast("error", err.message);
     }
@@ -2246,6 +2250,10 @@ document.addEventListener("submit", async (ev) => {
     if (fd.has("aiDailyLimit")) {
       const raw = String(fd.get("aiDailyLimit") || "").trim();
       body.aiDailyLimit = raw === "" ? "default" : Number(raw);
+    }
+    if (fd.has("accountClientId")) {
+      body.accountClientId = String(fd.get("accountClientId") || "");
+      body.accountClientSecret = String(fd.get("accountClientSecret") || "");
     }
     try {
       await api(`/api/keys/${encodeURIComponent(form.dataset.engine)}/${encodeURIComponent(form.dataset.keyid)}`, {

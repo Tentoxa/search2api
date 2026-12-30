@@ -62,15 +62,18 @@ SOCKS5):
 
 ## Parallel account access (optional)
 
-**API keys → Parallel → Advanced: account access** takes an Account API client credential from
-platform.parallel.ai with exactly **List apps**, **Create API keys** and **Read balance**. With it
+Each Parallel key can carry its own Account API client credential from platform.parallel.ai with
+exactly **List apps**, **Create API keys** and **Read balance**. In **API keys → Parallel → + add /
+batch import key**, every row can hold an API key or a Client ID and secret, or both. Multiple
+credentials can be added at once.
 
-- the balance is shown in dollars, refreshed every 10 minutes, and marked below $1;
-- a search key is created if there is none. Another one can be added on demand and starts turned off,
-  because a fresh key needs about an hour on the EU endpoint.
+- If the API key is omitted, the search key is created automatically from the credential.
+- The balance of that key's account is shown in dollars, refreshed every 10 minutes, and marked below $1.
+- A credential can also be attached later under **Edit** on an existing key.
+- New keys can need about an hour before the EU endpoint accepts them.
 
-The credential is stored in `/data/account-parallel.json` (mode 0600), is never sent to the browser and uses
-the proxy of the search key in proxy pool mode. The search token cannot reach it.
+The credential is stored with its key in `config.json` (mode 0600), is never sent to the browser and uses
+the proxy of that key in proxy pool mode. The search token cannot reach it.
 
 ## Update from upstream
 
