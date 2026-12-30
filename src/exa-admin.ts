@@ -113,6 +113,7 @@ export class ExaAdmin {
     if (usd < LOW_BALANCE_USD) parts.push("low");
     return {
       unit: "USD",
+      remaining: usd,
       label: parts.join(" · "),
       ok: usd >= LOW_BALANCE_USD,
       // One balance for all keys of the team, so it must not be added up per key.

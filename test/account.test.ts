@@ -68,8 +68,10 @@ const make = (clientId = "id", clientSecret = "secret") =>
 test("a credential with the needed rights verifies and reads the balance", async () => {
   const account = make();
   assert.deepEqual(await account.verify(), []);
-  assert.equal((await account.refreshBalance()).label, "$4.87 left");
-  assert.equal((await account.refreshBalance()).ok, true);
+  const balance = await account.refreshBalance();
+  assert.equal(balance.label, "$4.87 left");
+  assert.equal(balance.remaining, 4.87);
+  assert.equal(balance.ok, true);
 });
 
 test("a wrong or too weak credential is refused", async () => {

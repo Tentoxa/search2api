@@ -16,6 +16,8 @@ export interface PublicKeyRow {
   proxyUrlMasked: string;
   baseUrl: string;
   balance: KeyBalance | null;
+  /** Opaque group for a balance shared by several keys of the same account/team. */
+  balanceGroup?: string;
   /** Configured AI answers per UTC day (Searlo); null = unlimited, undefined = engine default. */
   aiDailyLimit?: number | null;
   /** Local AI quota (Searlo): aiUsedToday / aiDailyLimit / resetAt. */
@@ -252,6 +254,11 @@ export async function buildStatus(
         baseUrl: k.baseUrl || "",
         exit: keyExit(cfg, meta.id, k.id),
         balance: info.balance ?? k.balance ?? null,
+        ...(k.accountClientId
+          ? { balanceGroup: `parallel-account:${k.accountClientId}` }
+          : k.exaAdminKey
+            ? { balanceGroup: `exa-admin:${createHash("sha256").update(k.exaAdminKey).digest("hex").slice(0, 12)}` }
+            : {}),
         ...(k.accountClientId ? { accountClientId: k.accountClientId } : {}),
         ...(k.managedKey ? { accountManaged: true } : {}),
         ...(k.accountClientId && k.accountClientSecret ? { hasAccountSecret: true } : {}),

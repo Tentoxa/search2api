@@ -51,6 +51,7 @@ const admin = () => new ExaAdmin({ adminKey: "exa_sk_admin_test", keyId: () => "
 test("reads the prepaid balance and expiry through the Exa Admin API", async () => {
   const balance = await admin().balance();
   assert.equal(balance.label, "$12.50 left · $2.50 expires 31.01.2027");
+  assert.equal(balance.remaining, 12.5);
   assert.equal(balance.ok, true);
   assert.equal(balance.unit, "USD");
   assert.equal(balance.shared, true);

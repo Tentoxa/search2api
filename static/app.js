@@ -98,16 +98,23 @@ function logoHtml(e) {
 function summarizeEngineBalance(e) {
   const enabledKeys = (e.keys || []).filter((k) => k.enabled !== false);
   const withBal = enabledKeys.filter((k) => k.balance && k.balance.label);
-  const shared = withBal.find((k) => k.balance.shared);
-  if (shared) return shared.balance.label;
   if (!withBal.length) return "";
   if (withBal.length === 1) return withBal[0].balance.label;
 
-  // Group numeric remaining balances by unit (USD / credits / searches / tokens)
+  // Group numeric remaining balances by unit (USD / credits / searches / tokens).
+  // A balance shared by several keys of the same account/team is counted once.
   const numeric = withBal.filter((k) => typeof k.balance.remaining === "number" && Number.isFinite(k.balance.remaining));
   if (numeric.length > 0) {
-    const unit = numeric[0].balance.unit || "credits";
-    const sameUnit = numeric.filter((k) => (k.balance.unit || "credits") === unit);
+    const seenGroups = new Set();
+    const distinct = numeric.filter((k) => {
+      if (!k.balance.shared) return true;
+      const group = k.balanceGroup || k.balance.label;
+      if (seenGroups.has(group)) return false;
+      seenGroups.add(group);
+      return true;
+    });
+    const unit = distinct[0].balance.unit || "credits";
+    const sameUnit = distinct.filter((k) => (k.balance.unit || "credits") === unit);
     const totalRem = sameUnit.reduce((sum, k) => sum + k.balance.remaining, 0);
     const allHaveLimit = sameUnit.every((k) => typeof k.balance.limit === "number" && k.balance.limit > 0);
     const totalLim = allHaveLimit ? sameUnit.reduce((sum, k) => sum + k.balance.limit, 0) : null;
@@ -121,6 +128,8 @@ function summarizeEngineBalance(e) {
       : `池总计剩 ${totalRem.toLocaleString()} ${unit}`;
   }
 
+  const shared = withBal.find((k) => k.balance.shared);
+  if (shared) return shared.balance.label;
   const okCount = withBal.filter((k) => k.balance.ok).length;
   return `${okCount}/${enabledKeys.length} 把 Key 正常`;
 }

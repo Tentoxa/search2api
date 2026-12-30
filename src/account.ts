@@ -139,6 +139,7 @@ export class ParallelAccount {
       ? { unit: "status", label: "Billed by invoice", ok: true, shared: true, checkedAt }
       : {
           unit: "USD",
+          remaining: usd,
           label: `$${usd.toFixed(2)} left${pending ? ` ($${pending.toFixed(2)} pending)` : ""}${usd < LOW_BALANCE_USD ? " · low" : ""}`,
           ok: usd >= LOW_BALANCE_USD,
           // One balance for all keys of the account, so it must not be added up per key.
