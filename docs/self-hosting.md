@@ -75,6 +75,20 @@ credentials can be added at once.
 The credential is stored with its key in `config.json` (mode 0600), is never sent to the browser and uses
 the proxy of that key in proxy pool mode. The search token cannot reach it.
 
+## Exa admin key for credits (optional)
+
+Each Exa key can carry its own **Exa Admin key** (`exa_sk_admin_…`, from **API keys → Admin keys**)
+with the **Billing: Read** permission. search2api then reads the team's prepaid credit balance in
+USD from `GET https://api.exa.ai/admin/billing/balance` (with the beta header
+`Exa-Beta: admin-api-2026-12-09`) and refreshes it every 10 minutes. In **API keys → Exa → +
+add / batch import key**, enter the admin key per row; if the admin key also has **API keys:
+Write**, leaving the normal API key empty creates one automatically. An admin key cannot search
+by itself, so the normal search key is still needed. The Exa Admin API is in beta and not
+available to teams with EU data residency.
+
+The admin key is stored with its key in `config.json` (mode 0600), never sent to the browser and
+uses the proxy of that key in proxy pool mode. The search token cannot reach it.
+
 ## Update from upstream
 
 ```bash

@@ -36,7 +36,7 @@ import { buildStatus, clearRemoteQuotaCache } from "./status.js";
 import { buildMcpServer } from "./mcp/server.js";
 import { mountMcpHttp } from "./mcp/http.js";
 import { buildWebApp } from "./web/app.js";
-import type { Capability, TestResult } from "./types.js";
+import type { Capability, KeyBalance, TestResult } from "./types.js";
 import { VERSION } from "./version.js";
 import { mountSecurity } from "./web/security.js";
 import { ProxyStore } from "./proxy/store.js";
@@ -44,6 +44,7 @@ import { ProxyService } from "./proxy/service.js";
 import { PoolEgress, blockDirectRequests, poolOnly, setPoolEgress } from "./egress.js";
 import { mountProxyRoutes } from "./proxy/routes.js";
 import { ParallelAccount } from "./account.js";
+import { ExaAdmin } from "./exa-admin.js";
 import { startRelay } from "./proxy/relay.js";
 import { PROXY_DEFAULTS } from "./proxy/config.js";
 
@@ -225,7 +226,7 @@ async function main(): Promise<void> {
             (key) => key.enabled && key.key.trim() && key.accountClientId && key.accountClientSecret,
           ) ?? [];
       for (const entry of entries) {
-        let balance;
+        let balance: KeyBalance;
         try {
           const account = new ParallelAccount({
             clientId: entry.accountClientId!,
@@ -250,6 +251,38 @@ async function main(): Promise<void> {
           .find((engine) => engine.id === "parallel")
           ?.keys?.find((key) => key.id === entry.id);
         if (!target || target.accountClientId !== entry.accountClientId) continue;
+        target.balance = balance;
+        saveConfig(next);
+      }
+      const exaEntries =
+        getConfig().engines
+          .find((engine) => engine.id === "exa")
+          ?.keys?.filter((key) => key.enabled && key.key.trim() && key.exaAdminKey) ?? [];
+      for (const entry of exaEntries) {
+        let balance: KeyBalance;
+        try {
+          const admin = new ExaAdmin({
+            adminKey: entry.exaAdminKey!,
+            keyId: () => entry.id,
+            proxyUrl: () => entry.proxyUrl,
+          });
+          balance = await admin.balance();
+        } catch (err) {
+          const message = (err as Error).message;
+          balance = {
+            unit: "status",
+            label: `异常 (${message})`,
+            checkedAt: new Date().toISOString(),
+            ok: false,
+            error: message,
+          };
+          console.error(`[search2api] Exa balance (${entry.id}): ${message}`);
+        }
+        const next = JSON.parse(JSON.stringify(getConfig())) as PolyConfig;
+        const target = next.engines
+          .find((engine) => engine.id === "exa")
+          ?.keys?.find((key) => key.id === entry.id);
+        if (!target || target.exaAdminKey !== entry.exaAdminKey) continue;
         target.balance = balance;
         saveConfig(next);
       }

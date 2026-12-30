@@ -37,8 +37,10 @@ export interface KeyEntry {
   accountClientId?: string;
   /** Parallel: client secret for accountClientId. Stored privately and never sent to the browser. */
   accountClientSecret?: string;
-  /** Parallel: the search key was created automatically by the account credential. */
+  /** The search key was created automatically from an account/admin credential. */
   managedKey?: boolean;
+  /** Exa: optional admin key (exa_sk_admin_…) for reading the team balance and creating the key. */
+  exaAdminKey?: string;
 }
 
 /** Local per-key AI answer quota (Searlo free accounts: 20 per UTC day). */

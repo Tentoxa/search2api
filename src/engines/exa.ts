@@ -1,6 +1,7 @@
 import type { EngineAdapter, EngineContext, FetchInput, KeyBalance, KeyEntry, SearchInput, SearchItem, SearchOutcome } from "../types.js";
 import { optionalCap as cap, HttpError, httpJson, resolveActiveEntries, runWithKeyEntries, TargetFetchError } from "./base.js";
 import { withHostedMcp } from "./hosted-mcp.js";
+import { ExaAdmin } from "../exa-admin.js";
 
 const SIGNUP = "https://dashboard.exa.ai";
 const EXA_MCP_URL = "https://mcp.exa.ai/mcp";
@@ -193,6 +194,21 @@ async function fetchUrl(input: FetchInput, ctx: EngineContext): Promise<string> 
 }
 
 async function checkKeyBalance(entry: KeyEntry, ctx: EngineContext): Promise<KeyBalance> {
+  // An Exa admin key reads the real team balance for free; the normal key stays in use for search.
+  if (entry.exaAdminKey) {
+    const admin = new ExaAdmin({
+      adminKey: entry.exaAdminKey,
+      keyId: () => entry.id,
+      proxyUrl: () => entry.proxyUrl || ctx.extra?.proxyUrl,
+    });
+    return admin.balance().catch((err: Error) => ({
+      unit: "status",
+      label: `异常 (${err.message})`,
+      checkedAt: new Date().toISOString(),
+      ok: false,
+      error: err.message,
+    }));
+  }
   const checkedAt = new Date().toISOString();
   try {
     await httpJson<any>(

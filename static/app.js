@@ -680,6 +680,7 @@ function renderKeys() {
             <div style="font-weight:600">${esc(k.label)}</div>
             <div class="mono muted">${esc(k.keyMasked)} ${k.baseUrl ? `<span class="pill pill-muted" style="font-size:10.5px;padding:1px 6px;margin-left:4px" title="自定义端点">${esc(k.baseUrl)}</span>` : ""}</div>
             ${k.accountClientId ? `<div class="muted" style="font-size:11px">Account ${esc(k.accountClientId)}${k.accountManaged ? " · managed key" : ""}</div>` : ""}
+            ${k.hasAdminKey ? '<div class="muted" style="font-size:11px">Exa admin key stored · balance via Admin API</div>' : ""}
             ${ktHtml}
           </td>
           <td>${balHtml}${aiqHtml}</td>
@@ -1350,8 +1351,28 @@ function closeModal() {
   $("#modal-body").innerHTML = "";
 }
 
-function parallelKeyRowHtml(index) {
-  return `<div class="parallel-key-row" style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;margin-bottom:10px">
+function keyRowHtml(engineId, index) {
+  if (engineId === "exa") {
+    return `<div class="key-row" style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;margin-bottom:10px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <strong style="font-size:13px">Key / credential #${index}</strong>
+      <button type="button" class="btn btn-sm btn-danger" data-act="remove-key-row">Remove</button>
+    </div>
+    <div class="form-group" style="margin-bottom:8px">
+      <label>API key (optional when Admin key has API keys: Write)</label>
+      <input type="text" data-field="key" autocomplete="off" placeholder="Optional: paste an existing Exa API key">
+    </div>
+    <div class="form-group" style="margin-bottom:8px">
+      <label>Exa Admin key (optional, reads credits)</label>
+      <input type="password" data-field="adminKey" autocomplete="new-password" placeholder="exa_sk_admin_…">
+    </div>
+    <div class="form-group" style="margin-bottom:0">
+      <label>Label (optional)</label>
+      <input type="text" data-field="label" autocomplete="off" placeholder="e.g. Work account">
+    </div>
+  </div>`;
+  }
+  return `<div class="key-row" style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;margin-bottom:10px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
       <strong style="font-size:13px">Key / credential #${index}</strong>
       <button type="button" class="btn btn-sm btn-danger" data-act="remove-key-row">Remove</button>
@@ -1378,13 +1399,19 @@ function parallelKeyRowHtml(index) {
 function openAddKeyModal(engineId) {
   const e = engineById(engineId);
   const isParallel = engineId === "parallel";
+  const isExa = engineId === "exa";
+  const usesRows = isParallel || isExa;
   openModal(`
     <h3>添加 ${esc(e.label)} API Key</h3>
     <form id="modal-add-key" data-engine="${esc(engineId)}">
       ${
-        isParallel
-          ? `<p class="muted" style="font-size:12.5px;margin-top:0">Each row is one key. Leave the API key empty when you enter a Client ID and secret: the search key is created automatically and its balance is managed. Create the credential on <a href="https://platform.parallel.ai" target="_blank" rel="noreferrer">platform.parallel.ai</a> with <strong>List apps</strong>, <strong>Create API keys</strong> and <strong>Read balance</strong>. A new key can need about an hour before the EU endpoint accepts it.</p>
-             <div id="parallel-key-rows">${parallelKeyRowHtml(1)}</div>
+        usesRows
+          ? `<p class="muted" style="font-size:12.5px;margin-top:0">${
+              isParallel
+                ? `Each row is one key. Leave the API key empty when you enter a Client ID and secret: the search key is created automatically and its balance is managed. Create the credential on <a href="https://platform.parallel.ai" target="_blank" rel="noreferrer">platform.parallel.ai</a> with <strong>List apps</strong>, <strong>Create API keys</strong> and <strong>Read balance</strong>. A new key can need about an hour before the EU endpoint accepts it.`
+                : `Each row is one key. An <strong>Exa Admin key</strong> (API keys → Admin keys, permission <strong>Billing: Read</strong>) reads the team credit balance in USD. A normal API key is still needed for search, unless the admin key also has <strong>API keys: Write</strong>: then leave the API key empty and it is created automatically. Exa's Admin API is in beta and not available to teams with EU data residency.`
+            }</p>
+             <div id="key-rows">${keyRowHtml(engineId, 1)}</div>
              <button type="button" class="btn btn-sm" data-act="add-key-row" style="margin-bottom:12px">+ Add another key</button>`
           : `<div class="form-group">
         <label>API Key（支持批量导入：每行一把或英文逗号分隔）</label>
@@ -1434,6 +1461,11 @@ function openEditKeyModal(engineId, keyId) {
         <label>Client secret</label>
         <input type="password" name="accountClientSecret" autocomplete="new-password" placeholder="${k.hasAccountSecret ? "Stored — leave blank to keep" : "Account API client secret"}">
         <div class="form-hint">Reads the balance for this key. Leave both empty to remove the credential.</div>
+      </div>` : ""}
+      ${engineId === "exa" ? `<div class="form-group">
+        <label>Exa Admin key (optional, reads credits)</label>
+        <input type="password" name="exaAdminKey" autocomplete="new-password" placeholder="${k.hasAdminKey ? "Stored — leave blank to keep" : "exa_sk_admin_…"}">
+        <div class="form-hint">Needs <strong>Billing: Read</strong>. An admin key cannot search, so the normal API key stays required. Leave blank to keep, type <code>clear</code> to remove.</div>
       </div>` : ""}
       ${state.config.settings.egress === "pool" ? `<div class="form-group">
         <label>Proxy of this key</label>
@@ -1887,16 +1919,17 @@ document.addEventListener("click", async (ev) => {
 
   if (act === "open-add-key") { openAddKeyModal(actEl.dataset.engine); return; }
   if (act === "add-key-row") {
-    const rows = document.querySelector("#parallel-key-rows");
+    const rows = document.querySelector("#key-rows");
     if (!rows) return;
-    rows.insertAdjacentHTML("beforeend", parallelKeyRowHtml(rows.querySelectorAll(".parallel-key-row").length + 1));
+    const engine = actEl.closest("form")?.dataset.engine || state.activeKeyPlatform;
+    rows.insertAdjacentHTML("beforeend", keyRowHtml(engine, rows.querySelectorAll(".key-row").length + 1));
     return;
   }
   if (act === "remove-key-row") {
-    const row = actEl.closest(".parallel-key-row");
-    const rows = document.querySelector("#parallel-key-rows");
+    const row = actEl.closest(".key-row");
+    const rows = document.querySelector("#key-rows");
     if (!row || !rows) return;
-    if (rows.querySelectorAll(".parallel-key-row").length > 1) row.remove();
+    if (rows.querySelectorAll(".key-row").length > 1) row.remove();
     else row.querySelectorAll("input").forEach((input) => { input.value = ""; });
     return;
   }
@@ -2185,20 +2218,27 @@ document.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const fd = new FormData(form);
     let body;
-    if (form.dataset.engine === "parallel") {
-      const accounts = [...form.querySelectorAll(".parallel-key-row")]
+    if (form.dataset.engine === "parallel" || form.dataset.engine === "exa") {
+      const engine = form.dataset.engine;
+      const accounts = [...form.querySelectorAll(".key-row")]
         .map((row) => {
           const value = (field) => String(row.querySelector(`[data-field="${field}"]`)?.value || "").trim();
-          return {
-            key: value("key"),
-            clientId: value("clientId"),
-            clientSecret: value("clientSecret"),
-            label: value("label"),
-          };
+          return engine === "parallel"
+            ? {
+                key: value("key"),
+                clientId: value("clientId"),
+                clientSecret: value("clientSecret"),
+                label: value("label"),
+              }
+            : {
+                key: value("key"),
+                adminKey: value("adminKey"),
+                label: value("label"),
+              };
         })
-        .filter((row) => row.key || row.clientId || row.clientSecret);
+        .filter((row) => row.key || row.clientId || row.clientSecret || row.adminKey);
       if (!accounts.length) {
-        toast("error", "Enter at least one API key or Client ID + secret");
+        toast("error", engine === "parallel" ? "Enter at least one API key or Client ID + secret" : "Enter at least one API key or Exa admin key");
         return;
       }
       body = {
@@ -2254,6 +2294,9 @@ document.addEventListener("submit", async (ev) => {
     if (fd.has("accountClientId")) {
       body.accountClientId = String(fd.get("accountClientId") || "");
       body.accountClientSecret = String(fd.get("accountClientSecret") || "");
+    }
+    if (fd.has("exaAdminKey")) {
+      body.exaAdminKey = String(fd.get("exaAdminKey") || "");
     }
     try {
       await api(`/api/keys/${encodeURIComponent(form.dataset.engine)}/${encodeURIComponent(form.dataset.keyid)}`, {

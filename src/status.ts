@@ -26,6 +26,8 @@ export interface PublicKeyRow {
   accountClientId?: string;
   accountManaged?: boolean;
   hasAccountSecret?: boolean;
+  /** Exa: an admin key is stored for reading the balance (never exposed). */
+  hasAdminKey?: boolean;
   cooledUntil: number;
   cooldownReason?: string;
   lastUsedAt?: number;
@@ -253,6 +255,7 @@ export async function buildStatus(
         ...(k.accountClientId ? { accountClientId: k.accountClientId } : {}),
         ...(k.managedKey ? { accountManaged: true } : {}),
         ...(k.accountClientId && k.accountClientSecret ? { hasAccountSecret: true } : {}),
+        ...(k.exaAdminKey ? { hasAdminKey: true } : {}),
         ...(k.aiDailyLimit !== undefined ? { aiDailyLimit: k.aiDailyLimit } : {}),
         ...(k.browserProxyUrl ? { browserProxyUrlMasked: maskExtraValue("proxyUrl", k.browserProxyUrl) } : {}),
         ...(info.aiQuota ? { aiQuota: info.aiQuota } : {}),

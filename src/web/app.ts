@@ -12,6 +12,7 @@ import { clearKeyCooldown, splitKeys, validateProxyUrl } from "../engines/base.j
 import { MAX_EMAIL_BATCH, RouterError, type RouterErrorCode, type SearchRouter } from "../router.js";
 import { VERSION } from "../version.js";
 import { ParallelAccount } from "../account.js";
+import { ExaAdmin } from "../exa-admin.js";
 
 const staticDir = fileURLToPath(new URL("../../static/", import.meta.url));
 
@@ -709,29 +710,36 @@ export function buildWebApp(deps: WebDeps) {
     if (engineId !== "parallel" && rawAccounts.some((a) => a && (a.clientId || a.clientSecret))) {
       return c.json({ error: "Account credentials are only supported for Parallel" }, 400);
     }
+    if (engineId !== "exa" && rawAccounts.some((a) => a && a.adminKey)) {
+      return c.json({ error: "Admin keys are only supported for Exa" }, 400);
+    }
 
-    type EntrySpec = { key: string; clientId: string; clientSecret: string; label: string };
-    const specs: EntrySpec[] = rawKeys.map((key) => ({ key, clientId: "", clientSecret: "", label: "" }));
+    type EntrySpec = { key: string; clientId: string; clientSecret: string; adminKey: string; label: string };
+    const specs: EntrySpec[] = rawKeys.map((key) => ({ key, clientId: "", clientSecret: "", adminKey: "", label: "" }));
     for (const raw of rawAccounts) {
       if (!raw || typeof raw !== "object") continue;
       const spec: EntrySpec = {
         key: typeof raw.key === "string" ? raw.key.trim() : "",
         clientId: typeof raw.clientId === "string" ? raw.clientId.trim() : "",
         clientSecret: typeof raw.clientSecret === "string" ? raw.clientSecret.trim() : "",
+        adminKey: typeof raw.adminKey === "string" ? raw.adminKey.trim() : "",
         label: typeof raw.label === "string" ? raw.label.trim() : "",
       };
-      if (!spec.key && !spec.clientId && !spec.clientSecret) continue;
+      if (!spec.key && !spec.clientId && !spec.clientSecret && !spec.adminKey) continue;
       if (spec.clientId || spec.clientSecret) {
+        if (engineId !== "parallel") return c.json({ error: "Account credentials are only supported for Parallel" }, 400);
         if (!spec.clientId || !spec.clientSecret) {
           return c.json({ error: "Client ID and client secret are both required" }, 400);
         }
       }
-      if (!spec.key && !(spec.clientId && spec.clientSecret)) continue;
+      if (spec.adminKey && engineId !== "exa") return c.json({ error: "Admin keys are only supported for Exa" }, 400);
+      if (!spec.key && !(spec.clientId && spec.clientSecret) && !spec.adminKey) continue;
       specs.push(spec);
     }
     if (!specs.length) return c.json({ error: "Enter at least one API key or account credential" }, 400);
-    const plainSpecs = specs.filter((spec) => !spec.clientId && !spec.clientSecret);
+    const plainSpecs = specs.filter((spec) => !spec.clientId && !spec.clientSecret && !spec.adminKey);
     const credentialSpecs = specs.filter((spec) => spec.clientId && spec.clientSecret);
+    const exaCredentialSpecs = specs.filter((spec) => spec.adminKey);
 
     const active = deps.getConfig().engines.find((e) => e.id === engineId)?.keys?.filter((k) => k.enabled && !specs.some((s) => s.key && s.key === k.key)).length ?? 0;
     const rule = accountRule(active + specs.length);
@@ -767,6 +775,7 @@ export function buildWebApp(deps: WebDeps) {
     const existingAccount = new Set(
       eng.keys.filter((k) => k.accountClientId && k.accountClientSecret).map((k) => `${k.accountClientId}\u0000${k.accountClientSecret}`),
     );
+    const existingExaAdmin = new Set(eng.keys.filter((k) => k.exaAdminKey).map((k) => k.exaAdminKey!));
     const baseLabel = typeof body?.label === "string" ? body.label.trim() : "";
     let added = 0;
     let skipped = 0;
@@ -867,6 +876,68 @@ export function buildWebApp(deps: WebDeps) {
         eng.keys.push(entry);
         existingSet.add(key);
         existingAccount.add(credKey);
+        added++;
+      } catch (err) {
+        if (assigned) unassignProxy(engineId, id);
+        errors.push((err as Error).message);
+      }
+    }
+
+    // Exa admin keys: read the team balance, and create the search key when it is omitted.
+    for (const spec of exaCredentialSpecs) {
+      if (!spec.key && existingExaAdmin.has(spec.adminKey)) {
+        skipped++;
+        continue;
+      }
+      if (spec.key && existingSet.has(spec.key)) {
+        skipped++;
+        continue;
+      }
+      const id = spec.key
+        ? makeKeyId(engineId, spec.key)
+        : makeKeyId(engineId, `exa-admin:${spec.adminKey}`);
+      if (eng.keys.some((k) => k.id === id)) {
+        skipped++;
+        continue;
+      }
+      let assigned = false;
+      if (poolOnly()) {
+        try {
+          assignProxy(engineId, id);
+          assigned = true;
+        } catch (err) {
+          errors.push((err as Error).message);
+          continue;
+        }
+      }
+      try {
+        const admin = new ExaAdmin({
+          adminKey: spec.adminKey,
+          keyId: () => id,
+          proxyUrl: () => proxyUrl,
+        });
+        const balance = await admin.balance();
+        let key = spec.key;
+        let managedKey = false;
+        if (!key) {
+          key = await admin.createKey(spec.label || baseLabel || "search2api");
+          managedKey = true;
+          if (existingSet.has(key)) throw new Error("Exa returned an API key that already exists here");
+        }
+        const entry: KeyEntry = {
+          id,
+          label: spec.label || baseLabel || (managedKey ? "Created by Exa admin key" : `Key #${eng.keys.length + 1}`),
+          key,
+          enabled: true,
+          proxyUrl,
+          baseUrl,
+          exaAdminKey: spec.adminKey,
+          balance,
+          ...(managedKey ? { managedKey: true } : {}),
+        };
+        eng.keys.push(entry);
+        existingSet.add(key);
+        existingExaAdmin.add(spec.adminKey);
         added++;
       } catch (err) {
         if (assigned) unassignProxy(engineId, id);
@@ -1010,6 +1081,45 @@ export function buildWebApp(deps: WebDeps) {
           }
           if (temporaryProxy && !entry.enabled) unassignProxy(engineId, keyId);
         }
+      }
+    }
+    if (engineId !== "exa" && Object.hasOwn(body, "exaAdminKey")) {
+      return c.json({ error: "Admin keys are only supported for Exa" }, 400);
+    }
+    if (engineId === "exa" && Object.hasOwn(body, "exaAdminKey")) {
+      const raw = String(body.exaAdminKey ?? "").trim();
+      if (raw.toLowerCase() === "clear") {
+        if (!entry.key.trim()) return c.json({ error: "A managed key needs an Exa admin key or an API key" }, 400);
+        delete entry.exaAdminKey;
+        delete entry.balance;
+      } else if (raw) {
+        const hadProxy = poolOnly() && Boolean(egressStatus().assignments[`${engineId}:${keyId}`]);
+        let temporaryProxy = false;
+        if (poolOnly() && !hadProxy) {
+          try {
+            assignProxy(engineId, keyId);
+            temporaryProxy = true;
+          } catch (err) {
+            return c.json({ error: (err as Error).message }, 400);
+          }
+        }
+        try {
+          const admin = new ExaAdmin({
+            adminKey: raw,
+            keyId: () => keyId,
+            proxyUrl: () => entry.proxyUrl,
+          });
+          entry.balance = await admin.balance();
+          if (!entry.key.trim()) {
+            entry.key = await admin.createKey(entry.label || "search2api");
+            entry.managedKey = true;
+          }
+          entry.exaAdminKey = raw;
+        } catch (err) {
+          if (temporaryProxy && !entry.enabled) unassignProxy(engineId, keyId);
+          return c.json({ error: (err as Error).message }, 400);
+        }
+        if (temporaryProxy && !entry.enabled) unassignProxy(engineId, keyId);
       }
     }
 

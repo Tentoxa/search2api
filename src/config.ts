@@ -130,16 +130,25 @@ export function syncEngineKeys(engine: EngineConfig): EngineConfig {
       const accountClientId = typeof raw.accountClientId === "string" ? raw.accountClientId.trim() : "";
       const accountClientSecret = typeof raw.accountClientSecret === "string" ? raw.accountClientSecret.trim() : "";
       const hasAccount = Boolean(accountClientId && accountClientSecret);
-      // A key can be omitted when an account credential creates and manages it.
-      if (!key && !hasAccount) continue;
-      const dedupe = key ? `key:${key}` : `account:${accountClientId}:${accountClientSecret}`;
+      const exaAdminKey = typeof raw.exaAdminKey === "string" ? raw.exaAdminKey.trim() : "";
+      const hasCredential = hasAccount || Boolean(exaAdminKey);
+      // A key can be omitted when an account or admin credential creates and manages it.
+      if (!key && !hasCredential) continue;
+      const dedupe = key
+        ? `key:${key}`
+        : hasAccount
+          ? `account:${accountClientId}:${accountClientSecret}`
+          : `exa-admin:${exaAdminKey}`;
       if (seen.has(dedupe)) continue;
       seen.add(dedupe);
       normalized.push({
         id:
           typeof raw.id === "string" && raw.id.trim()
             ? raw.id.trim()
-            : makeKeyId(engine.id, key || `account:${accountClientId}:${accountClientSecret}`),
+            : makeKeyId(
+                engine.id,
+                key || (hasAccount ? `account:${accountClientId}:${accountClientSecret}` : `exa-admin:${exaAdminKey}`),
+              ),
         label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : undefined,
         key,
         enabled: raw.enabled !== false,
@@ -151,7 +160,8 @@ export function syncEngineKeys(engine: EngineConfig): EngineConfig {
           ? { aiDailyLimit: raw.aiDailyLimit }
           : {}),
         ...(hasAccount ? { accountClientId, accountClientSecret } : {}),
-        ...(raw.managedKey === true && hasAccount ? { managedKey: true } : {}),
+        ...(exaAdminKey ? { exaAdminKey } : {}),
+        ...(raw.managedKey === true && hasCredential ? { managedKey: true } : {}),
       });
     }
   } else if (engine.apiKey) {
