@@ -53,7 +53,10 @@ async function search(input: SearchInput, ctx: EngineContext): Promise<SearchOut
                 search_queries: [input.query],
                 mode: "fast",
                 max_chars_total: 500 * Math.min(cap(input.numResults) ?? 10, 10),
-                advanced_settings: { max_results: Math.min(cap(input.numResults) ?? 10, 10) },
+                advanced_settings: {
+                  max_results: Math.min(cap(input.numResults) ?? 10, 10),
+                  ...(input.startDate ? { source_policy: { after_date: input.startDate } } : {}),
+                },
               }),
             },
             { signal: ctx.signal, timeoutMs: 20_000, proxyUrl: slot.proxyUrl },
@@ -154,6 +157,11 @@ export const PARALLEL: EngineAdapter = {
     notes: REGION_BASE ? `Search and Fetch through ${REGION_BASE} (needs a key).` : "支持 Search（留空 Key 走免 Key MCP，填 Key 走直连 API）与 Fetch（需 Key），支持多 Key 轮换与代理。",
     defaultEnabled: false,
   },
+  // Only a start date exists upstream, so a window ending in the past stays with other engines.
+  supportsSearchTime: (input, ctx) =>
+    resolveActiveEntries("parallel", ctx).length > 0 &&
+    Boolean(input.startDate) &&
+    (!input.endDate || input.endDate >= new Date().toISOString().slice(0, 10)),
   search,
   fetchUrl,
   checkKeyBalance,

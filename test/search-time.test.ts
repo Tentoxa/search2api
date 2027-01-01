@@ -93,7 +93,7 @@ test('capability matrix accounts for credentials and one-sided bounds', () => {
     for (const apiKey of [undefined, 'fixture']) {
       const ctx = { apiKey };
       assert.equal(Boolean(a.supportsSearchTime?.({ query: 'q', ...bounds }, ctx)), ['tavily', 'firecrawl', 'you'].includes(a.meta.id) || (a.meta.id === 'exa' && Boolean(apiKey)), `${a.meta.id}: two bounds`);
-      assert.equal(Boolean(a.supportsSearchTime?.({ query: 'q', startDate: bounds.startDate }, ctx)), a.meta.id === 'tavily' || (a.meta.id === 'exa' && Boolean(apiKey)), `${a.meta.id}: one bound`);
+      assert.equal(Boolean(a.supportsSearchTime?.({ query: 'q', startDate: bounds.startDate }, ctx)), a.meta.id === 'tavily' || (['exa', 'parallel'].includes(a.meta.id) && Boolean(apiKey)), `${a.meta.id}: one bound`);
     }
   }
 });

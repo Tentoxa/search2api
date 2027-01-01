@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { afterEach, beforeEach } from "node:test";
 import { EXA } from "../src/engines/exa.js";
 import { FIRECRAWL } from "../src/engines/firecrawl.js";
+import { PARALLEL } from "../src/engines/parallel.js";
 
 const originalFetch = globalThis.fetch;
 let calls: { url: string; body: any }[] = [];
@@ -14,6 +15,9 @@ beforeEach(() => {
     calls.push({ url, body });
     if (url === "https://api.exa.ai/search") {
       return Response.json({ results: [{ title: "T", url: "https://a.example", highlights: ["relevant one", "relevant two"] }] });
+    }
+    if (url.endsWith("/v1/search")) {
+      return Response.json({ results: [] });
     }
     if (url === "https://api.exa.ai/contents") {
       return Response.json({ results: [{ text: "full page text" }] });
@@ -68,4 +72,13 @@ test("Firecrawl fetch uses DE automatically for .de domains and honors an explic
   assert.deepEqual(calls.at(-1)!.body.location, { country: "AT" });
   await FIRECRAWL.fetchUrl!({ url: "https://shop.example.com/p", location: "DE" }, ctx());
   assert.deepEqual(calls.at(-1)!.body.location, { country: "DE" });
+});
+
+test("Parallel takes date-filtered searches unless the window ends in the past", async () => {
+  assert.equal(PARALLEL.supportsSearchTime!({ query: "q", startDate: "2026-01-01" }, ctx()), true);
+  assert.equal(PARALLEL.supportsSearchTime!({ query: "q", startDate: "2026-01-01", endDate: "2026-02-01" }, ctx()), false);
+  assert.equal(PARALLEL.supportsSearchTime!({ query: "q", endDate: "2099-01-01" }, ctx()), false);
+  await PARALLEL.search!({ query: "q", startDate: "2026-01-01" }, ctx());
+  const body = calls.find((call) => call.url.endsWith("/v1/search"))!.body;
+  assert.deepEqual(body.advanced_settings.source_policy, { after_date: "2026-01-01" });
 });
