@@ -88,12 +88,11 @@ const make = (options: Partial<ConstructorParameters<typeof PoolEgress>[0]> = {}
   new PoolEgress({ endpoints: live, keys: () => KEYS, file: path.join(dir, `${Math.random()}.json`), ca, ...options });
 const used = () => requests.map((request) => request.proxy);
 
-test("a key keeps its proxy, also after a restart, and no two keys share one", async () => {
+test("a key keeps its proxy, also after a restart, and no two keys of one provider share one", async () => {
   const file = path.join(dir, "restart.json");
   const first = make({ file });
   for (let i = 0; i < 5; i++) for (const key of KEYS) assert.equal((await first.request(url, post, key)).status, 200);
   const [parallel, exa] = used();
-  assert.notEqual(parallel, exa);
   assert.deepEqual(used(), Array(5).fill([parallel, exa]).flat());
   assert.ok(requests.every((request) => request.key === "key-1"));
   assert.deepEqual(new Set(proxies.flatMap((proxy) => proxy.hosts)), new Set(["provider.test"]));
@@ -127,14 +126,17 @@ test("a single hiccup does not change the proxy", async () => {
   assert.deepEqual(egress.status().paused, []);
 });
 
-test("a proxy can be chosen by hand, but not one of another key", async () => {
+test("a proxy can be chosen by hand, but not one another key of the same provider has", async () => {
   const egress = make({ lookup: async () => ({ ip: "192.0.2.1", country: "DE" }) });
   egress.assign(KEYS[0], "manual", "b");
   await egress.request(url, post, KEYS[0]);
   assert.deepEqual(used(), ["b"]);
   assert.deepEqual([egress.status().assignments[KEYS[0]].exitIp, egress.status().assignments[KEYS[0]].country], ["192.0.2.1", "DE"]);
-  assert.throws(() => egress.assign(KEYS[1], "manual", "b"), /another key/);
+  assert.throws(() => egress.assign("parallel:k2", "manual", "b"), /another key/);
   assert.throws(() => egress.assign(KEYS[1], "manual", "unknown"), /not found/);
+  // Another provider may use the same proxy.
+  egress.assign(KEYS[1], "manual", "b");
+  assert.equal(egress.status().assignments[KEYS[1]].proxyId, "b");
 });
 
 test("without a working proxy the request fails and nothing is sent directly", async () => {
@@ -229,6 +231,28 @@ test("every active key gets a free proxy until the pool runs out, and released p
   assert.equal(egressStatus().assignments["parallel:k1"].proxyId, before);
   unassignProxy("parallel", "k1");
   assert.equal(egressStatus().assignments["parallel:k1"], undefined);
+});
+
+test("the proxy limit is per provider: proxies taken by one provider stay free for the others", () => {
+  const egress = new PoolEgress({
+    endpoints: () => live().slice(0, 2),
+    keys: () => ["parallel:k1", "parallel:k2", "parallel:k3", "firecrawl:k1", "firecrawl:k2"],
+    file: path.join(dir, "capacity-provider.json"),
+    ca,
+  });
+  egress.assign("parallel:k1", "auto");
+  egress.assign("parallel:k2", "auto");
+  assert.throws(() => egress.assign("parallel:k3", "auto"), /No free proxy left/);
+  egress.assign("firecrawl:k1", "auto");
+  egress.assign("firecrawl:k2", "auto");
+  const assigned = egress.status().assignments;
+  assert.deepEqual(new Set([assigned["parallel:k1"].proxyId, assigned["parallel:k2"].proxyId]), new Set(["a", "b"]));
+  assert.deepEqual(new Set([assigned["firecrawl:k1"].proxyId, assigned["firecrawl:k2"].proxyId]), new Set(["a", "b"]));
+  // Releasing a proxy frees it only for the provider that held it.
+  egress.release("parallel:k2");
+  egress.assign("parallel:k3", "auto");
+  assert.equal(egress.status().assignments["firecrawl:k1"].proxyId !== undefined, true);
+  assert.throws(() => egress.assign("firecrawl:k3", "auto"), /No free proxy left/);
 });
 
 test("a restart keeps active bindings and frees proxies of keys that were turned off or removed", () => {

@@ -10,8 +10,9 @@
  * but neither the API key nor the query. The host name is resolved by the proxy.
  *
  * Every active key gets its own proxy from the pool, automatically and persisted, so the provider
- * always sees the same address for that key. Keys never share a proxy and a request always leaves
- * through the proxy of the key that is actually sending it. A rate limit is never answered by
+ * always sees the same address for that key. Keys of the same provider never share a proxy, while
+ * different providers each choose from the whole pool and may use the same proxy; a request always
+ * leaves through the proxy of the key that is actually sending it. A rate limit is never answered by
  * changing the proxy; a proxy only changes when it stops working. Every provider needs at least one
  * active key in this mode.
  */
@@ -83,6 +84,12 @@ export function withKey<T>(engineId: string, keyId: string, run: () => T): T {
 /** The tunnel or its TLS handshake failed, so the request was never sent and may use another proxy. */
 class TunnelError extends Error {}
 
+/** The provider part of a "<provider>:<key id>" key. */
+function providerOf(key: string): string {
+  const colon = key.indexOf(":");
+  return colon === -1 ? key : key.slice(0, colon);
+}
+
 export function poolOnly(): boolean {
   const mode = process.env.SEARCH2API_EGRESS?.trim() || "direct";
   if (mode !== "direct" && mode !== "pool") throw new Error(`SEARCH2API_EGRESS must be "direct" or "pool"`);
@@ -134,18 +141,21 @@ export class PoolEgress {
     atomicWriteFile(this.options.file, `${JSON.stringify({ assignments: this.assignments }, null, 2)}\n`);
   }
 
-  /** Binds a key to a proxy: the given one, or a random ready one that no other key uses. */
+  /** Binds a key to a proxy: the given one, or a random ready one that no other key of the same provider uses. */
   assign(key: string, reason: Assignment["reason"], proxyId?: string, avoid = new Set<string>()): PoolEndpoint {
-    const taken = new Set(Object.entries(this.assignments).flatMap(([other, { proxyId: id }]) => (other === key ? [] : [id])));
+    const provider = providerOf(key);
+    const taken = new Set(
+      Object.entries(this.assignments).flatMap(([other, { proxyId: id }]) => (other === key || providerOf(other) !== provider ? [] : [id])),
+    );
     const endpoints = this.options.endpoints();
     let choice = endpoints.filter((endpoint) => (proxyId ? endpoint.id === proxyId : !avoid.has(endpoint.id) && !taken.has(endpoint.id)));
-    if (proxyId && taken.has(proxyId)) throw new Error("This proxy already belongs to another key");
+    if (proxyId && taken.has(proxyId)) throw new Error("This proxy already belongs to another key of this provider");
     if (!proxyId) {
       const ready = choice.filter((endpoint) => !this.paused(endpoint.id));
       if (ready.length) choice = ready;
       else choice.sort((a, b) => this.paused(a.id) - this.paused(b.id)).splice(1);
     }
-    if (!choice.length) throw new Error(proxyId ? "Proxy not found or turned off" : "No free proxy left in the pool (every key needs its own proxy)");
+    if (!choice.length) throw new Error(proxyId ? "Proxy not found or turned off" : "No free proxy left in the pool (every key of this provider needs its own proxy)");
     const endpoint = choice[randomInt(choice.length)];
     const assignment: Assignment = { proxyId: endpoint.id, since: new Date(this.now()).toISOString(), reason };
     this.assignments[key] = assignment;
@@ -292,7 +302,7 @@ export function egressStatus(): EgressStatus {
   return current && poolOnly() ? current.status() : { mode: "direct", total: 0, paused: [], assignments: {} };
 }
 
-/** Binds a key to the given proxy, or to a free one that no other key uses. */
+/** Binds a key to the given proxy, or to a free one that no other key of the same provider uses. */
 export function assignProxy(engineId: string, keyId: string, proxyId?: string): void {
   if (!current) throw new Error("Proxy pool mode is off");
   current.assign(`${engineId}:${keyId}`, proxyId ? "manual" : "auto", proxyId);

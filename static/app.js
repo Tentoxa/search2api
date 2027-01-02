@@ -1508,7 +1508,7 @@ function openEditKeyModal(engineId, keyId) {
   `);
   if (state.config.settings.egress === "pool") {
     api("/api/proxy/pools").then(({ pools, egress }) => {
-      const taken = new Set(Object.values(egress.assignments).map((a) => a.proxyId));
+      const taken = new Set(Object.entries(egress.assignments).filter(([key]) => key.startsWith(engineId + ":")).map(([, a]) => a.proxyId));
       const free = pools.filter((p) => p.enabled && !taken.has(p.id));
       document.querySelector("#modal-edit-key select[name=poolId]")?.insertAdjacentHTML(
         "beforeend",
@@ -1728,7 +1728,7 @@ function renderProxy() {
   return `
     ${eg ? `<div class="card" style="margin-bottom:16px">
       <div class="card-head"><div><h2 class="card-title">Provider traffic <span class="pill ${eg.total > eg.paused.length ? "pill-ok" : "pill-err"}">Proxy pool only</span></h2>
-        <p class="muted" style="margin:4px 0 0">Each key has its own fixed proxy from this pool and gets another one only when it fails. Direct connections are blocked; without a working proxy the request fails.</p></div></div>
+        <p class="muted" style="margin:4px 0 0">Each key has its own fixed proxy from this pool, unique within its provider; different providers may use the same proxy. A key gets another proxy only when its own fails. Direct connections are blocked; without a working proxy the request fails.</p></div></div>
       <p style="margin:0">${eg.total - eg.paused.length} of ${eg.total} proxies ready · ${Object.keys(eg.assignments).length} assigned to keys</p>
     </div>` : ""}
     <div class="card" style="margin-bottom:16px">
